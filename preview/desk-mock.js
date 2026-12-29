@@ -86,6 +86,7 @@
     id: 'guide-20261221-141500-a1b2',
     title: 'Make a table in Word',
     intro: 'This guide shows how to add a table in Word and fill it with numbers.',
+    category: 'Office',
     status: 'ready',
     sourceName: 'Screen 1',
     createdAt: '2026-12-21T14:15:00.000Z',
@@ -107,6 +108,7 @@
     id: 'guide-20261227-090000-c3d4',
     title: 'Save a file as PDF',
     intro: 'How to save a Word document as a PDF file.',
+    category: 'Office',
     status: 'ready',
     sourceName: 'Word - Screen 1',
     createdAt: '2026-12-27T09:00:00.000Z',
@@ -117,6 +119,7 @@
   };
 
   let guides = [GUIDE_A, GUIDE_B];
+  let guideCategories = ['Office', 'Windows'];
   const guideShots = {
     'frame-0001.png': SHOT_WORD,
     'frame-0002.png': SHOT_INSERT,
@@ -129,6 +132,7 @@
       id: guide.id,
       title: guide.title,
       intro: guide.intro,
+      category: guide.category || '',
       status: guide.status,
       stepCount: guide.steps.length,
       frameCount: guide.frames.length,
@@ -461,11 +465,47 @@
       cancelRecording: async () => ({ id: GUIDE_A.id }),
       build: async () => ({ guide: GUIDE_A, dropped: 0 }),
       list: async () => guides.map(guideSummary).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))),
+      listCategories: async () => guideCategories.slice(),
+      addCategory: async (options) => {
+        const name = String(options.name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (!name) throw plainError('Write a category name first.');
+        if (guideCategories.some((item) => item.toLowerCase() === name.toLowerCase())) {
+          throw plainError('The category "' + name + '" already exists.');
+        }
+        guideCategories = guideCategories.concat([name]);
+        return guideCategories.slice();
+      },
+      renameCategory: async (options) => {
+        const index = guideCategories.indexOf(options.from);
+        if (index < 0) throw plainError('That category could not be found. It may have been deleted.');
+        const name = String(options.to || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+        if (!name) throw plainError('Write a category name first.');
+        if (guideCategories.some((item, i) => i !== index && item.toLowerCase() === name.toLowerCase())) {
+          throw plainError('The category "' + name + '" already exists.');
+        }
+        guideCategories[index] = name;
+        guides = guides.map((guide) => (guide.category === options.from ? { ...guide, category: name } : guide));
+        return guideCategories.slice();
+      },
+      deleteCategory: async (name) => {
+        if (!guideCategories.includes(name)) throw plainError('That category could not be found. It may have been deleted.');
+        guideCategories = guideCategories.filter((item) => item !== name);
+        guides = guides.map((guide) => (guide.category === name ? { ...guide, category: '' } : guide));
+        return guideCategories.slice();
+      },
+      setCategory: async (options) => {
+        const guide = findGuide(options.id);
+        const category = String(options.category || '');
+        if (category && !guideCategories.includes(category)) throw plainError('That category no longer exists. Choose another category.');
+        guide.category = category;
+        return JSON.parse(JSON.stringify(guide));
+      },
       get: async (id) => JSON.parse(JSON.stringify(findGuide(id))),
       save: async (options) => {
         const guide = findGuide(options.id);
         guide.title = options.title || guide.title;
         guide.intro = options.intro || '';
+        if (options.category !== undefined) guide.category = options.category || '';
         if (Array.isArray(options.steps)) {
           guide.steps = guide.steps.map((step) => {
             const match = options.steps.find((item) => item.id === step.id);

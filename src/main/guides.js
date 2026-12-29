@@ -54,6 +54,116 @@ function createGuideStore({ guidesDir, deps = {} }) {
   const guideDir = (id) => path.join(guidesDir, checkId(id));
   const guideFile = (id) => path.join(guideDir(id), 'guide.json');
   const imagesDir = (id) => path.join(guideDir(id), 'images');
+  const categoriesFile = path.join(guidesDir, 'categories.json');
+
+  // ---------- Categories ----------
+
+  async function readCategories() {
+    let raw;
+    try {
+      raw = JSON.parse(await fs.readFile(categoriesFile, 'utf8'));
+    } catch {
+      return [];
+    }
+    const source = Array.isArray(raw) ? raw : raw && Array.isArray(raw.categories) ? raw.categories : [];
+    const seen = new Set();
+    const list = [];
+    for (const item of source) {
+      const name = model.cleanCategory(item);
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(name);
+    }
+    return list;
+  }
+
+  async function writeCategories(list) {
+    await writeJson(categoriesFile, { categories: list });
+    return list;
+  }
+
+  function cleanCategoryName(value) {
+    const name = model.cleanCategory(value);
+    if (!name) throw new AiError('error', 'Write a category name first.');
+    return name;
+  }
+
+  /** Rewrite the guides that match, keeping their updatedAt value. */
+  async function rewriteGuides(match, change) {
+    await fs.mkdir(guidesDir, { recursive: true });
+    const entries = await fs.readdir(guidesDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !GUIDE_ID_RE.test(entry.name)) continue;
+      let raw;
+      try {
+        raw = JSON.parse(await fs.readFile(path.join(guidesDir, entry.name, 'guide.json'), 'utf8'));
+      } catch {
+        continue;
+      }
+      const guide = model.normalizeGuide(raw);
+      if (!match(guide)) continue;
+      await writeJson(guideFile(guide.id), model.normalizeGuide(change(guide)));
+    }
+  }
+
+  async function listCategories() {
+    return readCategories();
+  }
+
+  async function addCategory({ name } = {}) {
+    const clean = cleanCategoryName(name);
+    const list = await readCategories();
+    if (list.some((item) => item.toLowerCase() === clean.toLowerCase())) {
+      throw new AiError('error', `The category "${clean}" already exists.`);
+    }
+    return writeCategories([...list, clean]);
+  }
+
+  async function renameCategory({ from, to } = {}) {
+    const oldName = model.cleanCategory(from);
+    const newName = cleanCategoryName(to);
+    const list = await readCategories();
+    const index = list.indexOf(oldName);
+    if (index < 0) throw new AiError('not_found', 'That category could not be found. It may have been deleted.');
+    if (list.some((item, i) => i !== index && item.toLowerCase() === newName.toLowerCase())) {
+      throw new AiError('error', `The category "${newName}" already exists.`);
+    }
+    if (oldName === newName) return list;
+    list[index] = newName;
+    const saved = await writeCategories(list);
+    await rewriteGuides(
+      (guide) => guide.category === oldName,
+      (guide) => ({ ...guide, category: newName })
+    );
+    return saved;
+  }
+
+  async function deleteCategory({ name } = {}) {
+    const target = model.cleanCategory(name);
+    const list = await readCategories();
+    if (!list.includes(target)) throw new AiError('not_found', 'That category could not be found. It may have been deleted.');
+    const saved = await writeCategories(list.filter((item) => item !== target));
+    await rewriteGuides(
+      (guide) => guide.category === target,
+      (guide) => ({ ...guide, category: '' })
+    );
+    return saved;
+  }
+
+  async function setCategory({ id, category } = {}) {
+    const clean = model.cleanCategory(category);
+    if (clean) {
+      const list = await readCategories();
+      if (!list.includes(clean)) throw new AiError('error', 'That category no longer exists. Choose another category.');
+    }
+    const guide = await loadGuide(id);
+    guide.category = clean;
+    // A category change does not change the order of the guide list.
+    await writeJson(guideFile(guide.id), model.normalizeGuide(guide));
+    return guide;
+  }
 
   async function loadGuide(id) {
     let raw;
@@ -85,6 +195,7 @@ function createGuideStore({ guidesDir, deps = {} }) {
           id: guide.id,
           title: guide.title,
           intro: guide.intro,
+          category: guide.category,
           status: guide.status,
           stepCount: guide.steps.length,
           frameCount: guide.frames.length,
@@ -261,7 +372,17 @@ function createGuideStore({ guidesDir, deps = {} }) {
     return saveGuide(change(guide));
   }
 
-  const saveEdits = ({ id, title, intro, steps }) => mutate(id, (guide) => model.saveEdits(guide, { title, intro, steps }));
+  async function saveEdits({ id, title, intro, steps, category } = {}) {
+    let nextCategory;
+    if (category !== undefined) {
+      nextCategory = model.cleanCategory(category);
+      if (nextCategory) {
+        const list = await readCategories();
+        if (!list.includes(nextCategory)) throw new AiError('error', 'That category no longer exists. Choose another category.');
+      }
+    }
+    return mutate(id, (guide) => model.saveEdits(guide, { title, intro, steps, category: nextCategory }));
+  }
   const rename = ({ id, title }) => mutate(id, (guide) => model.updateGuideText(guide, { title, intro: guide.intro }));
   const updateStep = ({ id, stepId, title, instruction }) => mutate(id, (guide) => model.updateStep(guide, stepId, { title, instruction }));
   const deleteStep = ({ id, stepId }) => mutate(id, (guide) => model.deleteStep(guide, stepId));
@@ -371,6 +492,11 @@ function createGuideStore({ guidesDir, deps = {} }) {
     guidesDir,
     guideDir,
     listGuides,
+    listCategories,
+    addCategory,
+    renameCategory,
+    deleteCategory,
+    setCategory,
     loadGuide,
     saveGuide,
     deleteGuide,

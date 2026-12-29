@@ -64,6 +64,11 @@ function cleanTitle(value, fallback = '') {
   return cleanText(value, 200).replace(/\s+/g, ' ') || fallback;
 }
 
+/** Category names are short labels. An empty value means "Uncategorized". */
+function cleanCategory(value) {
+  return cleanTitle(value, '').slice(0, 60);
+}
+
 function validImageName(value) {
   const name = String(value || '');
   if (!IMAGE_FILE_RE.test(name)) return '';
@@ -77,6 +82,7 @@ function newGuide({ id, sourceName = 'Screen', now = new Date() }) {
     id,
     title: 'New guide',
     intro: '',
+    category: '',
     status: 'recording',
     sourceName: String(sourceName || 'Screen').slice(0, 120),
     createdAt: iso,
@@ -129,6 +135,7 @@ function normalizeGuide(raw) {
     id: String(source.id || ''),
     title: cleanTitle(source.title, 'New guide'),
     intro: cleanText(source.intro, 4000),
+    category: cleanCategory(source.category),
     status: STATUSES.includes(source.status) ? source.status : steps.length > 0 ? 'ready' : 'draft',
     sourceName: String(source.sourceName || 'Screen').slice(0, 120),
     createdAt: typeof source.createdAt === 'string' ? source.createdAt : fallbackDate,
@@ -245,7 +252,7 @@ function addStep(guide, { title, instruction, image } = {}) {
  * Save edits from the editor: title, intro, and the list of steps (order and text).
  * Images stay with the step id. Steps missing from the list are kept at the end.
  */
-function saveEdits(guide, { title, intro, steps } = {}) {
+function saveEdits(guide, { title, intro, steps, category } = {}) {
   const source = normalizeGuide(guide);
   const byId = new Map(source.steps.map((step) => [step.id, step]));
   const nextSteps = [];
@@ -267,6 +274,7 @@ function saveEdits(guide, { title, intro, steps } = {}) {
     ...source,
     title: cleanTitle(title, source.title || 'New guide'),
     intro: intro === undefined ? source.intro : cleanText(intro, 4000),
+    category: category === undefined ? source.category : cleanCategory(category),
     steps: nextSteps,
   };
 }
@@ -281,6 +289,7 @@ module.exports = {
   frameChanged,
   makeId,
   newStepId,
+  cleanCategory,
   newGuide,
   normalizeGuide,
   applyPlan,

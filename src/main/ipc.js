@@ -369,6 +369,16 @@ function registerIpc({ ipcMain, dirs }) {
 
   handle('guides:list', async () => guideStore.listGuides());
 
+  handle('guides:listCategories', async () => guideStore.listCategories());
+
+  handle('guides:addCategory', async (_event, options = {}) => guideStore.addCategory({ name: options.name }));
+
+  handle('guides:renameCategory', async (_event, options = {}) => guideStore.renameCategory({ from: options.from, to: options.to }));
+
+  handle('guides:deleteCategory', async (_event, options = {}) => guideStore.deleteCategory({ name: options.name }));
+
+  handle('guides:setCategory', async (_event, options = {}) => guideStore.setCategory({ id: options.id, category: options.category }));
+
   handle('guides:get', async (_event, options = {}) => guideStore.loadGuide(options.id));
 
   handle('guides:save', async (_event, options = {}) => guideStore.saveEdits({
@@ -376,6 +386,7 @@ function registerIpc({ ipcMain, dirs }) {
     title: options.title,
     intro: options.intro,
     steps: Array.isArray(options.steps) ? options.steps : [],
+    category: options.category,
   }));
 
   handle('guides:rename', async (_event, options = {}) => guideStore.rename({ id: options.id, title: options.title }));

@@ -714,6 +714,68 @@ test('planGuide: no frames, missing key and unreadable answers give plain errors
   await assert.rejects(denied.planGuide({ frames: PLAN_FRAMES }), (err) => err.code === 'rate_limit' && /billing/i.test(err.message));
 });
 
+// ---------------- Categories ----------------
+
+test('guide model: category names are trimmed, spaces are collapsed and empty means Uncategorized', () => {
+  const guide = model.normalizeGuide({ category: '  Office   work  ' });
+  assert.equal(guide.category, 'Office work');
+  assert.equal(model.normalizeGuide({}).category, '');
+
+  const saved = model.saveEdits(guide, { title: 'Same title', category: undefined });
+  assert.equal(saved.category, 'Office work');
+  assert.equal(model.saveEdits(guide, { title: 'New title', category: '  Windows  ' }).category, 'Windows');
+  assert.equal(model.saveEdits(guide, { title: 'New title', category: '' }).category, '');
+});
+
+test('guide store: add, rename and delete categories; guides keep, move or clear their category', async () => {
+  await withTempDir(async (root) => {
+    const { store } = makeStore(root);
+    assert.deepEqual(await store.listCategories(), []);
+
+    await assert.rejects(store.addCategory({ name: '   ' }), /category name first/i);
+    assert.deepEqual(await store.addCategory({ name: ' Office ' }), ['Office']);
+    await assert.rejects(store.addCategory({ name: 'office' }), /already exists/i);
+    assert.deepEqual(await store.addCategory({ name: 'Windows' }), ['Office', 'Windows']);
+
+    const first = await store.startRecording({ sourceName: 'Screen 1' });
+    await store.finishRecording({ id: first.id });
+    const second = await store.startRecording({ sourceName: 'Screen 2' });
+    await store.finishRecording({ id: second.id });
+
+    const assigned = await store.setCategory({ id: first.id, category: 'Office' });
+    assert.equal(assigned.category, 'Office');
+    await assert.rejects(store.setCategory({ id: second.id, category: 'Missing' }), /no longer exists/i);
+
+    const list = await store.listGuides();
+    assert.equal(list.find((item) => item.id === first.id).category, 'Office');
+    assert.equal(list.find((item) => item.id === second.id).category, '');
+
+    // Saving edits keeps the category when it is not sent, and accepts a valid category.
+    const kept = await store.saveEdits({ id: first.id, title: 'First', intro: '', steps: [], category: undefined });
+    assert.equal(kept.category, 'Office');
+    const moved = await store.saveEdits({ id: second.id, title: 'Second', intro: '', steps: [], category: 'Office' });
+    assert.equal(moved.category, 'Office');
+    await assert.rejects(store.saveEdits({ id: first.id, title: 'First', intro: '', steps: [], category: 'Missing' }), /no longer exists/i);
+
+    // Rename a category: its guides move to the new name.
+    assert.deepEqual(await store.renameCategory({ from: 'Office', to: 'Admin' }), ['Admin', 'Windows']);
+    assert.equal((await store.loadGuide(first.id)).category, 'Admin');
+    assert.equal((await store.loadGuide(second.id)).category, 'Admin');
+    await assert.rejects(store.renameCategory({ from: 'Admin', to: 'windows' }), /already exists/i);
+    await assert.rejects(store.renameCategory({ from: 'Missing', to: 'Other' }), (err) => err.code === 'not_found');
+
+    // Delete a category: its guides become Uncategorized.
+    assert.deepEqual(await store.deleteCategory({ name: 'Admin' }), ['Windows']);
+    assert.equal((await store.loadGuide(first.id)).category, '');
+    assert.equal((await store.loadGuide(second.id)).category, '');
+    await assert.rejects(store.deleteCategory({ name: 'Admin' }), (err) => err.code === 'not_found');
+
+    // Categories survive a reload from disk.
+    const reloaded = createGuideStore({ guidesDir: store.guidesDir, deps: { createWindowTitleWatcher: fakeWatcherFactory() } });
+    assert.deepEqual(await reloaded.listCategories(), ['Windows']);
+  });
+});
+
 // ---------------- Settings and paths ----------------
 
 test('settings: screen capture defaults are 1280 px wide and 60 frames per guide', () => {

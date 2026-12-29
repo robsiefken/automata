@@ -28,6 +28,12 @@ let recording = null; // { id, sourceName, startedAt, framesKept, limitReached, 
 let guidesList = null;
 let listError = '';
 let renaming = null; // { id, value }
+let categoriesList = [];
+let categoryFilter = null; // null = all guides, '' = Uncategorized, or a category name
+let categoriesOpen = false;
+let categoryError = '';
+let newCategoryName = '';
+let editingCategory = null; // { from, value }
 
 let sources = null;
 let sourcesError = '';
@@ -418,12 +424,204 @@ function ensureUiTimer() {
 
 async function loadList() {
   try {
-    guidesList = await window.desk.guides.list();
+    const [list, categories] = await Promise.all([
+      window.desk.guides.list(),
+      window.desk.guides.listCategories(),
+    ]);
+    guidesList = list;
+    categoriesList = categories;
     listError = '';
   } catch (err) {
     listError = errorMessage(err);
   }
   renderGuides();
+}
+
+async function loadCategories() {
+  try {
+    categoriesList = await window.desk.guides.listCategories();
+  } catch {
+    // Keep the categories already shown.
+  }
+}
+
+function categorySelect(value, { allOption = false, ariaLabel = 'Category', onChange } = {}) {
+  const select = el('select', { 'aria-label': ariaLabel });
+  const current = value === null ? null : String(value || '');
+  const seen = new Set(['']);
+  if (allOption) {
+    select.append(el('option', { value: 'all', text: 'All categories' }));
+    select.append(el('option', { value: 'none', text: 'Uncategorized' }));
+  } else {
+    select.append(el('option', { value: '', text: 'Uncategorized' }));
+  }
+  for (const name of categoriesList) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    select.append(el('option', { value: allOption ? `cat:${name}` : name, text: name }));
+  }
+  // Keep a guide's old category visible if its name is not in the list.
+  if (current && !seen.has(current)) {
+    select.append(el('option', { value: allOption ? `cat:${current}` : current, text: current }));
+  }
+  if (allOption) {
+    select.value = current === null ? 'all' : current === '' ? 'none' : `cat:${current}`;
+  } else {
+    select.value = current;
+  }
+  if (onChange) {
+    select.addEventListener('change', () => {
+      const raw = select.value;
+      const decoded = allOption ? (raw === 'all' ? null : raw === 'none' ? '' : raw.slice(4)) : raw;
+      onChange(decoded, select);
+    });
+  }
+  return select;
+}
+
+async function changeGuideCategory(id, value, select, status) {
+  const item = guidesList && guidesList.find((entry) => entry.id === id);
+  const previous = item ? item.category || '' : '';
+  try {
+    const saved = await window.desk.guides.setCategory({ id, category: value });
+    if (item) item.category = saved.category || '';
+    if (guide && guide.id === id) guide.category = saved.category || '';
+    if (categoryFilter !== null && categoryFilter !== (item ? item.category : '')) {
+      renderGuides();
+      return;
+    }
+    setStatus(status, (item && item.category) ? `Category set to ${item.category}.` : 'Category cleared.', 'ok');
+  } catch (err) {
+    if (select) select.value = previous;
+    setStatus(status, errorMessage(err), 'error');
+  }
+}
+
+async function addCategoryFromForm() {
+  const name = newCategoryName.trim();
+  if (!name) {
+    categoryError = 'Write a name for the new category first.';
+    renderGuides();
+    return;
+  }
+  try {
+    categoriesList = await window.desk.guides.addCategory({ name });
+    newCategoryName = '';
+    categoryError = '';
+    categoriesOpen = true;
+    renderGuides();
+  } catch (err) {
+    categoryError = errorMessage(err);
+    renderGuides();
+  }
+}
+
+async function saveCategoryRename() {
+  if (!editingCategory) return;
+  const from = editingCategory.from;
+  const to = editingCategory.value;
+  if (!to.trim()) {
+    categoryError = 'Write a name for the category first.';
+    renderGuides();
+    return;
+  }
+  try {
+    categoriesList = await window.desk.guides.renameCategory({ from, to });
+    const cleanTo = to.trim().replace(/\s+/g, ' ').slice(0, 60);
+    const newName = categoriesList.find((name) => name.toLowerCase() === cleanTo.toLowerCase()) || cleanTo;
+    if (categoryFilter === from) categoryFilter = newName;
+    if (guide && guide.category === from) guide.category = newName;
+    editingCategory = null;
+    categoryError = '';
+    loadList();
+  } catch (err) {
+    categoryError = errorMessage(err);
+    renderGuides();
+  }
+}
+
+async function deleteCategoryByName(name) {
+  if (!window.confirm(`Delete the category "${name}"? Guides in it become Uncategorized.`)) return;
+  try {
+    categoriesList = await window.desk.guides.deleteCategory(name);
+    if (categoryFilter === name) categoryFilter = null;
+    if (guide && guide.category === name) guide.category = '';
+    categoryError = '';
+    loadList();
+  } catch (err) {
+    categoryError = errorMessage(err);
+    renderGuides();
+  }
+}
+
+function categoryManagerPanel() {
+  const panel = el('div', { class: 'panel category-manager' });
+  const status = el('div', { class: 'status' });
+  if (categoryError) setStatus(status, categoryError, 'error');
+  const newInput = el('input', {
+    type: 'text',
+    value: newCategoryName,
+    placeholder: 'New category name',
+    'aria-label': 'New category name',
+    maxLength: 60,
+    oninput: (event) => {
+      newCategoryName = event.target.value;
+    },
+    onkeydown: (event) => {
+      if (event.key === 'Enter') addCategoryFromForm();
+    },
+  });
+  panel.append(
+    el('h2', { text: 'Categories' }),
+    el('p', { class: 'muted small', text: 'Add categories here. Then use the Category list on a guide or in the guide editor. If you delete a category, its guides become Uncategorized.' }),
+    status,
+    el('div', { class: 'row' }, newInput,
+      el('button', { class: 'btn small primary', type: 'button', text: 'Add category', onclick: () => addCategoryFromForm() })),
+    el('div', { class: 'category-list' })
+  );
+  const listBox = panel.querySelector('.category-list');
+  if (categoriesList.length === 0) {
+    listBox.append(el('p', { class: 'muted small', text: 'No categories yet.' }));
+    return panel;
+  }
+  for (const name of categoriesList) {
+    const isEditing = editingCategory && editingCategory.from === name;
+    if (isEditing) {
+      const input = el('input', {
+        type: 'text',
+        value: editingCategory.value,
+        'aria-label': `New name for ${name}`,
+        maxLength: 60,
+        oninput: (event) => {
+          editingCategory.value = event.target.value;
+        },
+        onkeydown: (event) => {
+          if (event.key === 'Enter') saveCategoryRename();
+          if (event.key === 'Escape') {
+            editingCategory = null;
+            renderGuides();
+          }
+        },
+      });
+      listBox.append(
+        el('div', { class: 'category-row' },
+          input,
+          el('button', { class: 'btn small primary', type: 'button', text: 'Save', onclick: () => saveCategoryRename() }),
+          el('button', { class: 'btn small', type: 'button', text: 'Cancel', onclick: () => { editingCategory = null; categoryError = ''; renderGuides(); } })
+        )
+      );
+      input.focus();
+    } else {
+      listBox.append(
+        el('div', { class: 'category-row' },
+          el('span', { class: 'grow-item', text: name }),
+          el('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: () => { editingCategory = { from: name, value: name }; categoryError = ''; renderGuides(); } }),
+          el('button', { class: 'btn small danger', type: 'button', text: 'Delete', onclick: () => deleteCategoryByName(name) })
+        )
+      );
+    }
+  }
+  return panel;
 }
 
 async function loadSources(force = false) {
@@ -507,6 +705,7 @@ async function saveDraft() {
       id: guide.id,
       title: guide.title,
       intro: guide.intro,
+      category: guide.category || '',
       steps: guide.steps.map((step) => ({ id: step.id, title: step.title, instruction: step.instruction })),
     });
     // Keep the same step objects so typing can continue without losing characters.
@@ -514,6 +713,7 @@ async function saveDraft() {
     if (!dirty) {
       guide.title = saved.title;
       guide.intro = saved.intro;
+      guide.category = saved.category || '';
     }
     guide.status = saved.status;
     guide.updatedAt = saved.updatedAt;
@@ -613,12 +813,23 @@ function renderList(root, bar) {
       loadSources();
     },
   });
+  const manageBtn = el('button', {
+    class: 'btn',
+    type: 'button',
+    text: categoriesOpen ? 'Hide categories' : 'Manage categories',
+    onclick: () => {
+      categoriesOpen = !categoriesOpen;
+      categoryError = '';
+      editingCategory = null;
+      renderGuides();
+    },
+  });
   const scroll = el('div', { class: 'scroll stack' });
 
   appendAll(
     root,
     sectionHead('Guides', 'Record your screen while you do a task. Automata turns the screen changes into a step-by-step guide with screenshots. Edit the steps, then export as HTML, Markdown, PDF or Word.', [
-      el('div', { class: 'head-tools' }, newBtn),
+      el('div', { class: 'head-tools' }, manageBtn, newBtn),
     ]),
     bar,
     status,
@@ -638,6 +849,7 @@ function renderList(root, bar) {
   }
 
   if (listError) setStatus(status, listError, 'error');
+  if (categoriesOpen) scroll.append(categoryManagerPanel());
 
   if (guidesList === null) {
     scroll.append(el('p', { class: 'muted', text: 'Loading guides...' }));
@@ -655,8 +867,42 @@ function renderList(root, bar) {
     return;
   }
 
+  scroll.append(
+    el(
+      'div',
+      { class: 'panel row guide-filter' },
+      el('label', { text: 'Category' }),
+      categorySelect(categoryFilter, {
+        allOption: true,
+        ariaLabel: 'Filter guides by category',
+        onChange: (value) => {
+          categoryFilter = value;
+          renderGuides();
+        },
+      }),
+      el('span', { class: 'muted small', text: `${guidesList.length} ${guidesList.length === 1 ? 'guide' : 'guides'}` })
+    )
+  );
+
+  const visibleGuides = guidesList.filter((item) => {
+    if (categoryFilter === null) return true;
+    if (categoryFilter === '') return !item.category;
+    return item.category === categoryFilter;
+  });
+  if (visibleGuides.length === 0) {
+    scroll.append(
+      el(
+        'div',
+        { class: 'placeholder-box' },
+        el('strong', { text: 'No guides in this category.' }),
+        el('p', { text: 'Choose another category in the list, or set a category on a guide.' })
+      )
+    );
+    return;
+  }
+
   const listBox = el('div', { class: 'guide-list' });
-  for (const item of guidesList) {
+  for (const item of visibleGuides) {
     const isRenaming = renaming && renaming.id === item.id;
     const titleArea = isRenaming
       ? el(
@@ -685,6 +931,10 @@ function renderList(root, bar) {
 
     const metaText = `${item.stepCount} ${item.stepCount === 1 ? 'step' : 'steps'} · ${item.frameCount} frames · ${formatDate(item.updatedAt)}`;
     const badge = item.stepCount === 0 ? el('span', { class: 'badge warn', text: item.frameCount > 0 ? 'Needs steps' : 'Draft' }) : null;
+    const rowCategorySelect = categorySelect(item.category || '', {
+      ariaLabel: `Category for ${item.title}`,
+      onChange: (value, select) => changeGuideCategory(item.id, value, select, status),
+    });
 
     const formatSelect = el('select', { class: 'export-select', 'aria-label': 'Export format' });
     for (const option of EXPORT_OPTIONS) formatSelect.append(el('option', { value: option.value, text: option.label }));
@@ -696,7 +946,13 @@ function renderList(root, bar) {
     const row = el(
       'div',
       { class: 'guide-row' },
-      el('div', { class: 'grow-item' }, titleArea, el('div', { class: 'muted small guide-meta' }, metaText, badge ? ' ' : '', badge || '')),
+      el(
+        'div',
+        { class: 'grow-item' },
+        titleArea,
+        el('div', { class: 'muted small guide-meta' }, metaText, badge ? ' ' : '', badge || ''),
+        el('div', { class: 'row guide-category-row' }, el('span', { class: 'muted small', text: 'Category' }), rowCategorySelect)
+      ),
       el(
         'div',
         { class: 'row guide-actions' },
@@ -714,6 +970,7 @@ function renderList(root, bar) {
 
 async function openGuide(id) {
   try {
+    await loadCategories();
     guide = await window.desk.guides.get(id);
     dirty = false;
     editorStatus = { message: '', type: '' };
@@ -1341,6 +1598,38 @@ function renderEditor(root, bar) {
       el('h2', { text: 'Guide' }),
       el('div', { class: 'field' }, el('label', { text: 'Title' }), titleInput),
       el('div', { class: 'field' }, el('label', { text: 'Intro' }), introInput),
+      el(
+        'div',
+        { class: 'field' },
+        el('label', { text: 'Category' }),
+        el(
+          'div',
+          { class: 'row' },
+          categorySelect(guide.category || '', {
+            ariaLabel: 'Guide category',
+            onChange: (value) => {
+              guide.category = value;
+              markDirty();
+            },
+          }),
+          el('button', {
+            class: 'btn small',
+            type: 'button',
+            text: 'Manage categories...',
+            onclick: async () => {
+              try {
+                await flush();
+              } catch {
+                return;
+              }
+              view = { name: 'list' };
+              categoriesOpen = true;
+              renderGuides();
+              loadList();
+            },
+          })
+        )
+      ),
       el('p', { class: 'muted small', text: `Recorded from: ${guide.sourceName || 'Screen'} · ${guide.frames.length} kept ${guide.frames.length === 1 ? 'frame' : 'frames'} · ${formatDate(guide.updatedAt)}` })
     )
   );
