@@ -1,5 +1,16 @@
 # Automata
 
+## Download and run (Windows x64)
+
+Get the files from the [Automata 1.5.0 release](https://github.com/robsiefken/automata/releases/tag/v1.5.0). Open **Assets** and pick one of these two files. Do not use the "Source code" files; they do not contain the built app.
+
+- **Portable exe:** download `Automata-1.5.0-win-x64-portable.exe` and double-click it to run Automata. Windows may show a SmartScreen warning because the file is not code-signed: click **More info** → **Run anyway**.
+- **Zip folder:** download `Automata-1.5.0-win-x64.zip`. Extract all files to a folder (for example `E:\Automata`), then double-click `Automata.exe` in that folder. Do not run it from inside the zip.
+
+Automata keeps its data in an `AutomataData` folder beside the exe.
+
+---
+
 A small, portable AI assistant for Windows. It runs from a folder on a USB SSD drive without installing anything. Copy the folder to another Windows computer and it still works.
 
 Built for Rob, Director of IT at the Swedish Institute.
