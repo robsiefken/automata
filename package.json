@@ -1,0 +1,67 @@
+{
+  "name": "automata",
+  "productName": "Automata",
+  "version": "1.5.0",
+  "description": "Portable personal AI assistant for Windows. Runs from a folder on a USB drive.",
+  "main": "src/main/main.js",
+  "author": "Swedish Institute",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "docx": "^9.21.0",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "mailparser": "^3.15.15",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^6.5.438",
+    "pptxgenjs": "^4.0.1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "se.svenskainstitutet.automata",
+    "productName": "Automata",
+    "copyright": "Swedish Institute",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "electronLanguages": [
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "artifactName": "Automata-${version}-win-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Automata-${version}-win-${arch}-portable.${ext}",
+      "requestExecutionLevel": "user"
+    }
+  }
+}
