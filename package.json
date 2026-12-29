@@ -5,7 +5,7 @@
   "description": "Portable personal AI assistant for Windows. Runs from a folder on a USB drive.",
   "main": "src/main/main.js",
   "author": "Swedish Institute",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "start": "electron .",
