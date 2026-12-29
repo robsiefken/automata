@@ -1,7 +1,7 @@
 {
   "name": "automata",
   "productName": "Automata",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Portable personal AI assistant for Windows. Runs from a folder on a USB drive.",
   "main": "src/main/main.js",
   "author": "Swedish Institute",
@@ -46,6 +46,7 @@
     "npmRebuild": false,
     "artifactName": "Automata-${version}-win-${arch}.${ext}",
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "portable",

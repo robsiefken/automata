@@ -1475,3 +1475,15 @@ details.panel > summary {
 ::selection {
   background: rgba(201, 162, 39, 0.35);
 }
+
+.password-category-row {
+  margin-top: 6px;
+  align-items: center;
+  gap: 8px;
+}
+
+.password-category-filter {
+  margin-top: 10px;
+  align-items: center;
+  gap: 10px;
+}

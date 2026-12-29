@@ -113,6 +113,152 @@ test('passwords store: setup, add, list, open, update, delete, and unlock after 
   }
 });
 
+test('passwords store: categories are separate, survive lock, and move or clear entries', async () => {
+  const { dir, vaultFile } = await tempVault();
+  try {
+    const store = createPasswordStore({ vaultFile });
+    await store.setup({ password: MASTER });
+    assert.deepEqual(store.listCategories(), []);
+
+    await assert.rejects(() => store.addCategory({ name: '   ' }), (err) => err.code === 'error');
+    assert.deepEqual(await store.addCategory({ name: '  Work   team  ' }), ['Work team']);
+    await assert.rejects(() => store.addCategory({ name: 'work TEAM' }), (err) => err.code === 'error');
+    assert.deepEqual(await store.addCategory({ name: 'Personal' }), ['Work team', 'Personal']);
+
+    const email = await store.add({ title: 'Email', category: 'Work team', username: 'rob', password: 'S3cret!' });
+    assert.equal(email.category, 'Work team');
+    const bank = await store.add({ title: 'Bank', password: 'Bank-1234' });
+    assert.equal(bank.category, '');
+    await assert.rejects(
+      () => store.add({ title: 'Other', category: 'Missing', password: 'x' }),
+      (err) => err.code === 'error'
+    );
+
+    // The summary has the category, and a category change is saved in the vault.
+    assert.equal(store.list().find((item) => item.id === email.id).category, 'Work team');
+    assert.equal((await store.setCategory({ id: email.id, category: 'Personal' })).category, 'Personal');
+    assert.equal(store.open(email.id).category, 'Personal');
+    await assert.rejects(() => store.setCategory({ id: email.id, category: 'Missing' }), (err) => err.code === 'error');
+    await assert.rejects(() => store.setCategory({ id: 'missing', category: '' }), (err) => err.code === 'not_found');
+
+    // Rename moves the entries and rejects empty, duplicate or missing names.
+    await assert.rejects(() => store.renameCategory({ from: 'Personal', to: '  ' }), (err) => err.code === 'error');
+    await assert.rejects(() => store.renameCategory({ from: 'Personal', to: 'work team' }), (err) => err.code === 'error');
+    await assert.rejects(() => store.renameCategory({ from: 'Missing', to: 'Other' }), (err) => err.code === 'not_found');
+    assert.deepEqual(await store.renameCategory({ from: 'Personal', to: '  Private   life  ' }), ['Work team', 'Private life']);
+    assert.equal(store.open(email.id).category, 'Private life');
+
+    // Delete clears the category from its entries.
+    assert.deepEqual(await store.deleteCategory({ name: 'Work team' }), ['Private life']);
+    await assert.rejects(() => store.deleteCategory({ name: 'Work team' }), (err) => err.code === 'not_found');
+    assert.equal(store.open(email.id).category, 'Private life');
+    assert.equal(store.open(bank.id).category, '');
+
+    // Restore a category on an entry, then check that the categories survive lock and reload.
+    await store.setCategory({ id: bank.id, category: 'Private life' });
+    await store.lock();
+    assert.throws(() => store.listCategories(), (err) => err.code === 'locked');
+    await assert.rejects(() => store.addCategory({ name: 'New' }), (err) => err.code === 'locked');
+
+    const reopened = createPasswordStore({ vaultFile });
+    await reopened.unlock(MASTER);
+    assert.deepEqual(reopened.listCategories(), ['Private life']);
+    assert.equal(reopened.open(email.id).category, 'Private life');
+    assert.equal(reopened.open(bank.id).category, 'Private life');
+
+    // The category names are encrypted in the vault file.
+    const text = await fs.readFile(vaultFile, 'utf8');
+    assert.equal(text.includes('Private life'), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('passwords store: an old vault without categories opens with no categories', async () => {
+  const { dir, vaultFile } = await tempVault();
+  try {
+    const sealed = await encryptVault({
+      version: 1,
+      entries: [{ id: 'a1', title: 'Email', url: '', username: 'rob', password: 'S3cret!', notes: '' }],
+    }, MASTER);
+    await fs.mkdir(path.dirname(vaultFile), { recursive: true });
+    await fs.writeFile(vaultFile, JSON.stringify(sealed), 'utf8');
+    const store = createPasswordStore({ vaultFile });
+    await store.unlock(MASTER);
+    assert.deepEqual(store.listCategories(), []);
+    assert.equal(store.list()[0].category, '');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('passwords store: category edits through update, locked checks, and old vault cleanup', async () => {
+  const { dir, vaultFile } = await tempVault();
+  try {
+    const store = createPasswordStore({ vaultFile });
+    await store.setup({ password: MASTER });
+    await store.addCategory({ name: 'Work' });
+    const entry = await store.add({ title: 'Mail', category: 'Work', password: 'x' });
+
+    // update rejects a missing category and can keep, move or clear the category.
+    await assert.rejects(() => store.update(entry.id, { title: 'Mail', category: 'Missing', password: 'x' }), (err) => err.code === 'error');
+    assert.equal((await store.update(entry.id, { title: 'Mail', category: 'Work', password: 'x' })).category, 'Work');
+    assert.equal((await store.update(entry.id, { title: 'Mail', category: '', password: 'x' })).category, '');
+
+    // All category changes need an unlocked vault.
+    await store.lock();
+    await assert.rejects(() => store.renameCategory({ from: 'Work', to: 'Job' }), (err) => err.code === 'locked');
+    await assert.rejects(() => store.deleteCategory({ name: 'Work' }), (err) => err.code === 'locked');
+    await assert.rejects(() => store.setCategory({ id: entry.id, category: 'Work' }), (err) => err.code === 'locked');
+
+    // Old or damaged category lists are cleaned when the vault opens.
+    const oldFile = path.join(dir, 'old', 'vault.json');
+    const sealed = await encryptVault({
+      version: 1,
+      entries: [{ id: 'a1', title: 'Mail', category: 'Work', url: '', username: '', password: 'x', notes: '' }],
+      categories: [' Work ', '', 'work', 42, 'Private   life', 'Private life'],
+    }, MASTER);
+    await fs.mkdir(path.dirname(oldFile), { recursive: true });
+    await fs.writeFile(oldFile, JSON.stringify(sealed), 'utf8');
+    const old = createPasswordStore({ vaultFile: oldFile });
+    await old.unlock(MASTER);
+    assert.deepEqual(old.listCategories(), ['Work', 'Private life']);
+    assert.deepEqual(await old.addCategory({ name: 'New' }), ['Work', 'Private life', 'New']);
+    await old.lock();
+    await old.unlock(MASTER);
+    assert.deepEqual(old.listCategories(), ['Work', 'Private life', 'New']);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('passwords store: categories survive a new master password and backup restore', async () => {
+  const { dir, vaultFile } = await tempVault();
+  try {
+    const store = createPasswordStore({ vaultFile });
+    await store.setup({ password: MASTER });
+    await store.addCategory({ name: 'Work' });
+    const entry = await store.add({ title: 'Mail', category: 'Work', password: 'x' });
+
+    const NEW_MASTER = 'a brand new master';
+    await store.changeMasterPassword(MASTER, NEW_MASTER);
+    await store.lock();
+    await store.unlock(NEW_MASTER);
+    assert.deepEqual(store.listCategories(), ['Work']);
+    assert.equal(store.open(entry.id).category, 'Work');
+
+    const backupPath = path.join(dir, 'backup.json');
+    await store.backupTo(backupPath);
+    const other = createPasswordStore({ vaultFile: path.join(dir, 'other', 'vault.json') });
+    await other.restoreFrom(backupPath);
+    await other.unlock(NEW_MASTER);
+    assert.deepEqual(other.listCategories(), ['Work']);
+    assert.equal(other.open(entry.id).category, 'Work');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('passwords store: master password rules and existing vault', async () => {
   const { dir, vaultFile } = await tempVault();
   try {

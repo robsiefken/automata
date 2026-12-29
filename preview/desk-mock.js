@@ -374,13 +374,18 @@
   // ---------- Passwords (sample vault in memory) ----------
 
   const PASSWORD_SAMPLES = [
-    { id: 'p-1', title: 'Work email', url: 'https://outlook.office.com', username: 'rob@example.se', password: 'Preview-Passw0rd!23', notes: 'Sign in with the work account.' },
-    { id: 'p-2', title: 'Office Wi-Fi', url: '', username: '', password: 'Guest-2026-wifi', notes: 'Guest network in the meeting room.' },
+    { id: 'p-1', title: 'Work email', category: 'Work', url: 'https://outlook.office.com', username: 'rob@example.se', password: 'Preview-Passw0rd!23', notes: 'Sign in with the work account.' },
+    { id: 'p-2', title: 'Office Wi-Fi', category: 'Work', url: '', username: '', password: 'Guest-2026-wifi', notes: 'Guest network in the meeting room.' },
   ];
-  const passwordState = { exists: false, unlocked: false, master: '', entries: [] };
+  const passwordState = { exists: false, unlocked: false, master: '', entries: [], categories: ['Work', 'Personal'] };
   const PASSWORD_CHARS = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*()-_=+[]{};:,.?';
   function passwordSummary(item) {
-    return { id: item.id, title: item.title, url: item.url, username: item.username, hasNotes: Boolean(item.notes) };
+    return { id: item.id, title: item.title, category: item.category || '', url: item.url, username: item.username, hasNotes: Boolean(item.notes) };
+  }
+  function passwordCategoryName(value) {
+    const name = String(value === null || value === undefined ? '' : value).trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!name) throw plainError('Write a category name first.');
+    return name;
   }
   function passwordStatus() {
     return { exists: passwordState.exists, unlocked: passwordState.unlocked, vaultPath: DATA_DIR + '\\Passwords\\vault.json' };
@@ -391,6 +396,7 @@
     if (!entry || !entry.password) throw plainError('Write or generate a password first.');
     return {
       title,
+      category: String((entry && entry.category) || '').trim().replace(/\s+/g, ' ').slice(0, 60),
       url: String(entry.url || '').trim(),
       username: String(entry.username || '').trim(),
       password: entry.password,
@@ -617,6 +623,50 @@
         if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
         return passwordState.entries.map(passwordSummary).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
       },
+      listCategories: async () => {
+        if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
+        return passwordState.categories.slice();
+      },
+      addCategory: async (options) => {
+        if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
+        const name = passwordCategoryName(options && options.name);
+        if (passwordState.categories.some((item) => item.toLowerCase() === name.toLowerCase())) {
+          throw plainError('The category "' + name + '" already exists.');
+        }
+        passwordState.categories = passwordState.categories.concat([name]);
+        return passwordState.categories.slice();
+      },
+      renameCategory: async (options) => {
+        if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
+        const from = String((options && options.from) || '').trim();
+        const to = passwordCategoryName(options && options.to);
+        const index = passwordState.categories.indexOf(from);
+        if (index < 0) throw plainError('That category could not be found. It may have been deleted.');
+        if (passwordState.categories.some((item, i) => i !== index && item.toLowerCase() === to.toLowerCase())) {
+          throw plainError('The category "' + to + '" already exists.');
+        }
+        if (from === to) return passwordState.categories.slice();
+        passwordState.categories = passwordState.categories.map((item, i) => (i === index ? to : item));
+        passwordState.entries = passwordState.entries.map((entry) => (entry.category === from ? Object.assign({}, entry, { category: to }) : entry));
+        return passwordState.categories.slice();
+      },
+      deleteCategory: async (name) => {
+        if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
+        const target = String(name || '').trim();
+        if (!passwordState.categories.includes(target)) throw plainError('That category could not be found. It may have been deleted.');
+        passwordState.categories = passwordState.categories.filter((item) => item !== target);
+        passwordState.entries = passwordState.entries.map((entry) => (entry.category === target ? Object.assign({}, entry, { category: '' }) : entry));
+        return passwordState.categories.slice();
+      },
+      setCategory: async (options) => {
+        if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
+        const category = String((options && options.category) || '').trim();
+        if (category && !passwordState.categories.includes(category)) throw plainError('That category no longer exists. Choose another category.');
+        const found = passwordState.entries.find((item) => item.id === (options && options.id));
+        if (!found) throw plainError('That password entry was not found. It may have been deleted.');
+        found.category = category;
+        return Object.assign({}, found);
+      },
       open: async (id) => {
         if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
         const found = passwordState.entries.find((item) => item.id === id);
@@ -625,7 +675,9 @@
       },
       add: async (entry) => {
         if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
-        const item = Object.assign({ id: 'p-' + Date.now().toString(16) }, passwordFields(entry));
+        const fields = passwordFields(entry);
+        if (fields.category && !passwordState.categories.includes(fields.category)) throw plainError('That category no longer exists. Choose another category.');
+        const item = Object.assign({ id: 'p-' + Date.now().toString(16) }, fields);
         passwordState.entries.push(item);
         return Object.assign({}, item);
       },
@@ -633,7 +685,9 @@
         if (!passwordState.unlocked) throw plainError('The password vault is locked. Enter the master password to open it.');
         const found = passwordState.entries.find((item) => item.id === id);
         if (!found) throw plainError('That password entry was not found. It may have been deleted.');
-        Object.assign(found, passwordFields(entry));
+        const fields = passwordFields(entry);
+        if (fields.category && !passwordState.categories.includes(fields.category) && fields.category !== found.category) throw plainError('That category no longer exists. Choose another category.');
+        Object.assign(found, fields);
         return Object.assign({}, found);
       },
       remove: async (id) => {
@@ -667,6 +721,7 @@
         passwordState.exists = true;
         passwordState.unlocked = false;
         passwordState.entries = PASSWORD_SAMPLES.map((item) => Object.assign({}, item));
+        passwordState.categories = ['Work', 'Personal'];
         return { canceled: false, path: DATA_DIR + '\\Passwords\\vault.json' };
       },
     },

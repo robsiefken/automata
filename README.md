@@ -2,10 +2,10 @@
 
 ## Download and run (Windows x64)
 
-Get the files from the [Automata 1.6.1 release](https://github.com/robsiefken/automata/releases/tag/v1.6.1). Open **Assets** and pick one of these two files. Do not use the "Source code" files; they do not contain the built app.
+Get the files from the [Automata 1.6.2 release](https://github.com/robsiefken/automata/releases/tag/v1.6.2). Open **Assets** and pick one of these two files. Do not use the "Source code" files; they do not contain the built app.
 
-- **Portable exe:** download `Automata-1.6.1-win-x64-portable.exe` and double-click it to run Automata. Windows may show a SmartScreen warning because the file is not code-signed: click **More info** → **Run anyway**.
-- **Zip folder:** download `Automata-1.6.1-win-x64.zip`. Extract all files to a folder (for example `E:\Automata`), then double-click `Automata.exe` in that folder. Do not run it from inside the zip.
+- **Portable exe:** download `Automata-1.6.2-win-x64-portable.exe` and double-click it to run Automata. Windows may show a SmartScreen warning because the file is not code-signed: click **More info** → **Run anyway**.
+- **Zip folder:** download `Automata-1.6.2-win-x64.zip`. Extract all files to a folder (for example `E:\Automata`), then double-click `Automata.exe` in that folder. Do not run it from inside the zip.
 
 Automata keeps its data in an `AutomataData` folder beside the exe.
 
@@ -32,8 +32,8 @@ After `npm run dist:win`, the build is in the `dist` folder:
 
 | File | What it is | How to use it |
 | --- | --- | --- |
-| `dist/Automata-1.6.1-win-x64-portable.exe` | One portable file. Best for a USB SSD. | Copy it to the USB SSD and double-click it. |
-| `dist/Automata-1.6.1-win-x64.zip` | The app as a folder. | Unzip it into a folder on the USB SSD (for example `E:\Automata`) and double-click `Automata.exe` inside. |
+| `dist/Automata-1.6.2-win-x64-portable.exe` | One portable file. Best for a USB SSD. | Copy it to the USB SSD and double-click it. |
+| `dist/Automata-1.6.2-win-x64.zip` | The app as a folder. | Unzip it into a folder on the USB SSD (for example `E:\Automata`) and double-click `Automata.exe` inside. |
 
 Both are for 64-bit Windows (x64).
 
@@ -44,13 +44,13 @@ Both are for 64-bit Windows (x64).
 **Option A: the single portable file (simplest)**
 
 1. Make a folder on the USB SSD, for example `E:\Automata`.
-2. Copy `Automata-1.6.1-win-x64-portable.exe` into that folder. If you used an older version before, you can replace the old exe. Keep your `AutomataData` folder: your settings and guides come with it.
+2. Copy `Automata-1.6.2-win-x64-portable.exe` into that folder. If you used an older version before, you can replace the old exe. Keep your `AutomataData` folder: your settings and guides come with it.
 3. Double-click the exe. On the first start, Windows may show a SmartScreen warning because the file is not code-signed. Click **More info** → **Run anyway**.
 4. The app creates `E:\Automata\AutomataData` beside the exe. That folder holds your settings, recordings, guides and output files. Keep it on the USB SSD.
 
 **Option B: the folder zip (starts faster, no temp files)**
 
-1. Unzip `Automata-1.6.1-win-x64.zip` into `E:\Automata`.
+1. Unzip `Automata-1.6.2-win-x64.zip` into `E:\Automata`.
 2. Double-click `Automata.exe`.
 3. The app creates `E:\Automata\AutomataData` beside the exe.
 
@@ -269,6 +269,15 @@ The master password is never saved. If you forget it, the saved passwords cannot
 3. Press **Save password**.
 4. In the list, press **Copy password** or **Copy username**. The value goes to the Windows clipboard. A copied password is removed from the clipboard after 30 seconds (if nothing else was copied in between).
 5. Press **Edit** to change an entry, or **Delete** to remove it (the app asks first). Use the search box to find an entry by name, username or web address.
+
+**Categories**
+
+1. Unlock the vault and press **Manage categories**. Write a name in **New category name** and press **Add category**.
+2. Use the **Category** list on a saved password to move it to a category. You can also pick a category in the password editor.
+3. Use the category filter above the list to show all passwords, one category, or **Uncategorized**.
+4. Press **Rename** or **Delete** in the categories panel to change a category. If you delete a category, its passwords become **Uncategorized**.
+
+Password categories are separate from guide categories. A category you add here does not show in Screen guides, and a guide category does not show in Passwords.
 
 **Lock**
 
@@ -501,7 +510,7 @@ The test starts the preview server by itself. Close other preview servers only i
 
 ### Testing on Windows (guides and voice narration)
 
-Run these steps on a Windows PC with `dist\Automata-1.6.1-win-x64-portable.exe` or the unpacked `.zip`.
+Run these steps on a Windows PC with `dist\Automata-1.6.2-win-x64-portable.exe` or the unpacked `.zip`.
 
 **Before you start**
 
@@ -562,7 +571,7 @@ Run these steps on a Windows PC with `dist\Automata-1.6.1-win-x64-portable.exe` 
 
 ### Testing on Windows (passwords)
 
-Run these steps on a Windows PC with `dist\Automata-1.6.1-win-x64-portable.exe` or the unpacked `.zip`.
+Run these steps on a Windows PC with `dist\Automata-1.6.2-win-x64-portable.exe` or the unpacked `.zip`.
 
 **Create a vault**
 

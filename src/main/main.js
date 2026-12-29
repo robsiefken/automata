@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { getAppDirs } = require('./paths');
 const { registerIpc } = require('./ipc');
+const { build } = require('../../package.json');
 
 const devRoot = path.resolve(__dirname, '..', '..');
 
@@ -21,6 +22,7 @@ const dirs = getAppDirs({
 
 // Keep all Chromium data (cache, local storage, logs) inside the portable data folder,
 // never in %APPDATA%.
+if (process.platform === 'win32') app.setAppUserModelId(build.appId);
 app.setPath('userData', dirs.profileDir);
 app.setPath('sessionData', dirs.profileDir);
 app.setPath('logs', path.join(dirs.profileDir, 'logs'));
@@ -47,8 +49,11 @@ for (const flag of [
   }
 }
 
+const iconPath = path.join(__dirname, '..', 'assets', 'icon.png');
+
 function createWindow() {
   const win = new BrowserWindow({
+    icon: iconPath,
     width: 1240,
     height: 840,
     minWidth: 960,

@@ -556,6 +556,16 @@ function registerIpc({ ipcMain, dirs }) {
 
   handle('passwords:list', async () => passwordStore.list());
 
+  handle('passwords:listCategories', async () => passwordStore.listCategories());
+
+  handle('passwords:addCategory', async (_event, options = {}) => passwordStore.addCategory({ name: options.name }));
+
+  handle('passwords:renameCategory', async (_event, options = {}) => passwordStore.renameCategory({ from: options.from, to: options.to }));
+
+  handle('passwords:deleteCategory', async (_event, options = {}) => passwordStore.deleteCategory({ name: options.name }));
+
+  handle('passwords:setCategory', async (_event, options = {}) => passwordStore.setCategory({ id: options.id, category: options.category }));
+
   handle('passwords:open', async (_event, options = {}) => passwordStore.open(options.id));
 
   handle('passwords:add', async (_event, options = {}) => passwordStore.add(options.entry));

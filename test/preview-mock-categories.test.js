@@ -93,3 +93,30 @@ test('preview mock: save keeps a guide category when it is not sent and changes 
   const cleared = await desk.guides.save({ id: guide.id, title: 'New title', intro: 'New intro', steps: [], category: '' });
   assert.equal(cleared.category, '');
 });
+
+test('preview mock: password categories are separate and support add, rename, delete and set', async () => {
+  const desk = loadMock();
+  await desk.passwords.setup('preview master');
+  assert.deepEqual([...(await desk.passwords.listCategories())], ['Work', 'Personal']);
+  assert.deepEqual([...(await desk.guides.listCategories())], ['Office', 'Windows']);
+
+  await assert.rejects(desk.passwords.addCategory({ name: '   ' }), /category name first/i);
+  await assert.rejects(desk.passwords.addCategory({ name: 'work' }), /already exists/i);
+  assert.deepEqual([...(await desk.passwords.addCategory({ name: '  Finance   team  ' }))], ['Work', 'Personal', 'Finance team']);
+
+  const items = await desk.passwords.list();
+  const wifi = items.find((item) => item.title === 'Office Wi-Fi');
+  assert.equal((await desk.passwords.setCategory({ id: wifi.id, category: 'Personal' })).category, 'Personal');
+  await assert.rejects(desk.passwords.setCategory({ id: wifi.id, category: 'Missing' }), /no longer exists/i);
+  assert.equal((await desk.passwords.setCategory({ id: wifi.id, category: '' })).category, '');
+
+  assert.deepEqual([...(await desk.passwords.renameCategory({ from: 'Work', to: 'Job' }))], ['Job', 'Personal', 'Finance team']);
+  assert.equal((await desk.passwords.list()).find((item) => item.title === 'Work email').category, 'Job');
+
+  assert.deepEqual([...(await desk.passwords.deleteCategory('Job'))], ['Personal', 'Finance team']);
+  assert.equal((await desk.passwords.list()).find((item) => item.title === 'Work email').category, '');
+  await assert.rejects(desk.passwords.deleteCategory('Job'), /could not be found/i);
+
+  // Guide categories did not change.
+  assert.deepEqual([...(await desk.guides.listCategories())], ['Office', 'Windows']);
+});

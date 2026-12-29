@@ -19,11 +19,36 @@ const MIN_MASTER_LENGTH = 8;
 const DEFAULT_IDLE_MS = 5 * 60 * 1000;
 const PASSWORD_LENGTH = 16;
 const GENERATOR_SETS = ['abcdefghijkmnopqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#$%^&*()-_=+[]{};:,.?'];
-const MAX_LENGTHS = { title: 200, url: 500, username: 500, password: 1000, notes: 5000 };
+const MAX_LENGTHS = { title: 200, category: 60, url: 500, username: 500, password: 1000, notes: 5000 };
 
 function cleanText(value, max) {
   const text = typeof value === 'string' ? value.trim() : '';
   return text.length > max ? text.slice(0, max) : text;
+}
+
+/** Category names are short labels. An empty value means "Uncategorized". */
+function cleanCategory(value) {
+  return (typeof value === 'string' ? value : '').trim().replace(/\s+/g, ' ').slice(0, MAX_LENGTHS.category);
+}
+
+function cleanCategoryName(value) {
+  const name = cleanCategory(value);
+  if (!name) throw new AiError('error', 'Write a category name first.');
+  return name;
+}
+
+function normalizeCategories(source) {
+  const seen = new Set();
+  const list = [];
+  for (const item of Array.isArray(source) ? source : []) {
+    const name = cleanCategory(item);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push(name);
+  }
+  return list;
 }
 
 function scryptAsync(password, salt, params) {
@@ -118,7 +143,9 @@ async function openVault(data, password) {
     key.fill(0);
     throw damagedVault();
   }
-  return { vault: { version: VAULT_VERSION, entries: vault.entries }, key, salt };
+  const opened = { version: VAULT_VERSION, entries: vault.entries };
+  if (Array.isArray(vault.categories)) opened.categories = normalizeCategories(vault.categories);
+  return { vault: opened, key, salt };
 }
 
 /** Encrypt a vault object with a master password and a new random salt. For tests and tools. */
@@ -153,6 +180,7 @@ function normalizeEntry(input) {
   }
   return {
     title,
+    category: cleanCategory(source.category),
     url: cleanText(source.url, MAX_LENGTHS.url),
     username: cleanText(source.username, MAX_LENGTHS.username),
     password,
@@ -164,6 +192,7 @@ function summaryOf(entry) {
   return {
     id: entry.id,
     title: entry.title,
+    category: entry.category || '',
     url: entry.url,
     username: entry.username,
     hasNotes: Boolean(entry.notes),
@@ -177,7 +206,7 @@ function summaryOf(entry) {
 function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
   if (!vaultFile) throw new Error('vaultFile is required');
 
-  let session = null; // { key, entries, salt, timer }
+  let session = null; // { key, entries, categories, salt, timer }
 
   function clearSession() {
     if (!session) return;
@@ -238,10 +267,13 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
     }
   }
 
-  async function saveEntries(current, entries) {
-    const sealed = sealVault({ version: VAULT_VERSION, entries }, current.key, current.salt);
+  async function saveVault(current, entries, categories) {
+    const sealed = sealVault({ version: VAULT_VERSION, entries, categories }, current.key, current.salt);
     await writeVaultFile(sealed);
-    if (session === current) current.entries = entries;
+    if (session === current) {
+      current.entries = entries;
+      current.categories = categories;
+    }
   }
 
   async function status() {
@@ -259,14 +291,15 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
     const salt = crypto.randomBytes(SALT_BYTES);
     const key = await scryptAsync(master, salt, KDF);
     const entries = [];
+    const categories = [];
     try {
-      await writeVaultFile(sealVault({ version: VAULT_VERSION, entries }, key, salt));
+      await writeVaultFile(sealVault({ version: VAULT_VERSION, entries, categories }, key, salt));
     } catch (err) {
       key.fill(0);
       throw err;
     }
     clearSession();
-    session = { key, entries, salt, timer: null };
+    session = { key, entries, categories, salt, timer: null };
     touch();
     return status();
   }
@@ -278,7 +311,7 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
     if (!data) throw new AiError('no_vault', 'No password vault exists yet. Create one first.');
     const opened = await openVault(data, master);
     clearSession();
-    session = { key: opened.key, entries: opened.vault.entries, salt: opened.salt, timer: null };
+    session = { key: opened.key, entries: opened.vault.entries, categories: opened.vault.categories || [], salt: opened.salt, timer: null };
     touch();
     return status();
   }
@@ -303,8 +336,11 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
   async function add(input) {
     const current = requireUnlocked();
     const fields = normalizeEntry(input);
+    if (fields.category && !current.categories.includes(fields.category)) {
+      throw new AiError('error', 'That category no longer exists. Choose another category.');
+    }
     const entry = { id: crypto.randomBytes(8).toString('hex'), ...fields };
-    await saveEntries(current, current.entries.concat([entry]));
+    await saveVault(current, current.entries.concat([entry]), current.categories);
     return { ...entry };
   }
 
@@ -313,10 +349,14 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
     const index = current.entries.findIndex((item) => item.id === id);
     if (index < 0) throw new AiError('not_found', 'That password entry was not found. It may have been deleted.');
     const fields = normalizeEntry(input);
-    const entry = { ...current.entries[index], ...fields, id };
+    const existing = current.entries[index];
+    if (fields.category && !current.categories.includes(fields.category) && fields.category !== existing.category) {
+      throw new AiError('error', 'That category no longer exists. Choose another category.');
+    }
+    const entry = { ...existing, ...fields, id };
     const entries = current.entries.slice();
     entries[index] = entry;
-    await saveEntries(current, entries);
+    await saveVault(current, entries, current.categories);
     return { ...entry };
   }
 
@@ -325,8 +365,72 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
     if (!current.entries.some((item) => item.id === id)) {
       throw new AiError('not_found', 'That password entry was not found. It may have been deleted.');
     }
-    await saveEntries(current, current.entries.filter((item) => item.id !== id));
+    await saveVault(current, current.entries.filter((item) => item.id !== id), current.categories);
     return { id };
+  }
+
+  // ---------- Categories (separate from the guide categories) ----------
+
+  function listCategories() {
+    return requireUnlocked().categories.slice();
+  }
+
+  async function addCategory({ name } = {}) {
+    const current = requireUnlocked();
+    const clean = cleanCategoryName(name);
+    if (current.categories.some((item) => item.toLowerCase() === clean.toLowerCase())) {
+      throw new AiError('error', `The category "${clean}" already exists.`);
+    }
+    const categories = current.categories.concat([clean]);
+    await saveVault(current, current.entries, categories);
+    return categories.slice();
+  }
+
+  async function renameCategory({ from, to } = {}) {
+    const current = requireUnlocked();
+    const oldName = cleanCategory(from);
+    const newName = cleanCategoryName(to);
+    const index = current.categories.indexOf(oldName);
+    if (index < 0) throw new AiError('not_found', 'That category could not be found. It may have been deleted.');
+    if (current.categories.some((item, i) => i !== index && item.toLowerCase() === newName.toLowerCase())) {
+      throw new AiError('error', `The category "${newName}" already exists.`);
+    }
+    if (oldName === newName) return current.categories.slice();
+    const categories = current.categories.slice();
+    categories[index] = newName;
+    const entries = current.entries.map((entry) =>
+      entry.category === oldName ? { ...entry, category: newName } : entry
+    );
+    await saveVault(current, entries, categories);
+    return categories.slice();
+  }
+
+  async function deleteCategory({ name } = {}) {
+    const current = requireUnlocked();
+    const target = cleanCategory(name);
+    if (!current.categories.includes(target)) {
+      throw new AiError('not_found', 'That category could not be found. It may have been deleted.');
+    }
+    const categories = current.categories.filter((item) => item !== target);
+    const entries = current.entries.map((entry) =>
+      entry.category === target ? { ...entry, category: '' } : entry
+    );
+    await saveVault(current, entries, categories);
+    return categories.slice();
+  }
+
+  async function setCategory({ id, category } = {}) {
+    const current = requireUnlocked();
+    const clean = cleanCategory(category);
+    if (clean && !current.categories.includes(clean)) {
+      throw new AiError('error', 'That category no longer exists. Choose another category.');
+    }
+    const index = current.entries.findIndex((item) => item.id === id);
+    if (index < 0) throw new AiError('not_found', 'That password entry was not found. It may have been deleted.');
+    const entries = current.entries.slice();
+    entries[index] = { ...entries[index], category: clean };
+    await saveVault(current, entries, current.categories);
+    return { ...entries[index] };
   }
 
   // Encrypt the vault again with a new master password. The current master
@@ -353,7 +457,7 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
       throw new AiError('locked', 'The password vault is locked. Enter the master password to open it.');
     }
     try {
-      await writeVaultFile(sealVault({ version: VAULT_VERSION, entries: current.entries }, key, salt));
+      await writeVaultFile(sealVault({ version: VAULT_VERSION, entries: current.entries, categories: current.categories }, key, salt));
     } catch (err) {
       key.fill(0);
       throw err;
@@ -403,7 +507,25 @@ function createPasswordStore({ vaultFile, idleMs = DEFAULT_IDLE_MS } = {}) {
     return status();
   }
 
-  return { status, setup, unlock, lock, list, open, add, update, remove, changeMasterPassword, backupTo, restoreFrom };
+  return {
+    status,
+    setup,
+    unlock,
+    lock,
+    list,
+    open,
+    add,
+    update,
+    remove,
+    listCategories,
+    addCategory,
+    renameCategory,
+    deleteCategory,
+    setCategory,
+    changeMasterPassword,
+    backupTo,
+    restoreFrom,
+  };
 }
 
 /** Make a random 16-character password with at least one letter, digit and symbol. */

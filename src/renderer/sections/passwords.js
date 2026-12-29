@@ -6,7 +6,13 @@ import { el, clear, sectionHead, setStatus, errorMessage } from '../ui.js';
 
 let currentRoot = null;
 let status = null; // { exists, unlocked, vaultPath }
-let entries = []; // summaries: { id, title, url, username, hasNotes }
+let entries = []; // summaries: { id, title, category, url, username, hasNotes }
+let categoriesList = []; // password categories, separate from the guide categories
+let categoryFilter = null; // null = all, '' = Uncategorized, or a category name
+let categoriesOpen = false;
+let editingCategory = null; // null | { from, value }
+let newCategoryName = '';
+let categoryError = '';
 let query = '';
 let editing = null; // null | { id, title, url, username, password, notes, isNew }
 let view = { message: '', type: '' };
@@ -31,10 +37,24 @@ function showStatus(message, type = 'info') {
 async function reloadStatus() {
   status = await window.desk.passwords.status();
   if (status.unlocked) {
-    entries = await window.desk.passwords.list();
+    const [list, categories] = await Promise.all([
+      window.desk.passwords.list(),
+      window.desk.passwords.listCategories(),
+    ]);
+    entries = list;
+    categoriesList = categories;
   } else {
     entries = [];
+    categoriesList = [];
   }
+}
+
+function resetCategoryState() {
+  categoryFilter = null;
+  categoriesOpen = false;
+  editingCategory = null;
+  newCategoryName = '';
+  categoryError = '';
 }
 
 async function handleFailure(err) {
@@ -45,6 +65,8 @@ async function handleFailure(err) {
       // Keep the old status.
     }
     entries = [];
+    categoriesList = [];
+    resetCategoryState();
     editing = null;
     showPassword = false;
     changingMaster = false;
@@ -83,7 +105,8 @@ async function onSetup() {
   render();
   try {
     status = await window.desk.passwords.setup(password);
-    entries = [];
+    await reloadStatus();
+    resetCategoryState();
     editing = null;
     query = '';
     busy = false;
@@ -106,7 +129,13 @@ async function onUnlock() {
   render();
   try {
     status = await window.desk.passwords.unlock(password);
-    entries = await window.desk.passwords.list();
+    const [list, categories] = await Promise.all([
+      window.desk.passwords.list(),
+      window.desk.passwords.listCategories(),
+    ]);
+    entries = list;
+    categoriesList = categories;
+    resetCategoryState();
     editing = null;
     showPassword = false;
     query = '';
@@ -144,6 +173,8 @@ async function onRestore() {
       return;
     }
     entries = [];
+    categoriesList = [];
+    resetCategoryState();
     editing = null;
     showPassword = false;
     changingMaster = false;
@@ -201,6 +232,8 @@ async function onLock() {
     return;
   }
   entries = [];
+  categoriesList = [];
+  resetCategoryState();
   editing = null;
   showPassword = false;
   changingMaster = false;
@@ -210,7 +243,7 @@ async function onLock() {
 }
 
 function onNew() {
-  editing = { id: '', title: '', url: '', username: '', password: '', notes: '', isNew: true };
+  editing = { id: '', title: '', category: '', url: '', username: '', password: '', notes: '', isNew: true };
   showPassword = false;
   view = { message: '', type: '' };
   render();
@@ -223,6 +256,7 @@ async function onEdit(id) {
     editing = {
       id: full.id,
       title: full.title || '',
+      category: full.category || '',
       url: full.url || '',
       username: full.username || '',
       password: full.password || '',
@@ -241,6 +275,7 @@ async function onSaveEntry() {
   if (busy || !editing) return;
   const draft = {
     title: editing.title,
+    category: editing.category || '',
     url: editing.url,
     username: editing.username,
     password: editing.password,
@@ -327,6 +362,190 @@ async function onGenerate(passwordInput, toggleBtn) {
 }
 
 // ---------- Page ----------
+
+function passwordCategorySelect(value, { allOption = false, ariaLabel = 'Category', onChange } = {}) {
+  const select = el('select', { 'aria-label': ariaLabel });
+  const current = value === null ? null : String(value || '');
+  const seen = new Set(['']);
+  if (allOption) {
+    select.append(el('option', { value: 'all', text: 'All categories' }));
+    select.append(el('option', { value: 'none', text: 'Uncategorized' }));
+  } else {
+    select.append(el('option', { value: '', text: 'Uncategorized' }));
+  }
+  for (const name of categoriesList) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    select.append(el('option', { value: allOption ? `cat:${name}` : name, text: name }));
+  }
+  // Keep an entry's old category visible if its name is not in the list.
+  if (current && !seen.has(current)) {
+    select.append(el('option', { value: allOption ? `cat:${current}` : current, text: current }));
+  }
+  if (allOption) {
+    select.value = current === null ? 'all' : current === '' ? 'none' : `cat:${current}`;
+  } else {
+    select.value = current;
+  }
+  if (onChange) {
+    select.addEventListener('change', () => {
+      const raw = select.value;
+      const decoded = allOption ? (raw === 'all' ? null : raw === 'none' ? '' : raw.slice(4)) : raw;
+      onChange(decoded, select);
+    });
+  }
+  return select;
+}
+
+async function changeEntryCategory(item, value, select) {
+  const previous = item.category || '';
+  try {
+    const saved = await window.desk.passwords.setCategory({ id: item.id, category: value });
+    item.category = saved.category || '';
+    if (editing && editing.id === item.id) editing.category = saved.category || '';
+    if (categoryFilter !== null && categoryFilter !== item.category) {
+      render();
+      return;
+    }
+    setMessage(item.category ? `Category set to ${item.category}.` : 'Category cleared.', 'ok');
+  } catch (err) {
+    if (select) select.value = previous;
+    await handleFailure(err);
+  }
+}
+
+async function addPasswordCategoryFromForm() {
+  const name = newCategoryName.trim();
+  if (!name) {
+    categoryError = 'Write a name for the new category first.';
+    render();
+    return;
+  }
+  try {
+    categoriesList = await window.desk.passwords.addCategory({ name });
+    newCategoryName = '';
+    categoryError = '';
+    categoriesOpen = true;
+    render();
+  } catch (err) {
+    categoryError = errorMessage(err);
+    render();
+  }
+}
+
+async function savePasswordCategoryRename() {
+  if (!editingCategory) return;
+  const from = editingCategory.from;
+  const to = editingCategory.value;
+  if (!to.trim()) {
+    categoryError = 'Write a name for the category first.';
+    render();
+    return;
+  }
+  try {
+    const index = categoriesList.indexOf(from);
+    categoriesList = await window.desk.passwords.renameCategory({ from, to });
+    const newName = index >= 0 && categoriesList[index] ? categoriesList[index] : to.trim();
+    if (categoryFilter === from) categoryFilter = newName;
+    for (const item of entries) {
+      if (item.category === from) item.category = newName;
+    }
+    if (editing && editing.category === from) editing.category = newName;
+    editingCategory = null;
+    categoryError = '';
+    render();
+  } catch (err) {
+    categoryError = errorMessage(err);
+    render();
+  }
+}
+
+async function deletePasswordCategoryByName(name) {
+  if (!window.confirm(`Delete the category "${name}"? Passwords in it become Uncategorized.`)) return;
+  try {
+    categoriesList = await window.desk.passwords.deleteCategory(name);
+    if (categoryFilter === name) categoryFilter = null;
+    for (const item of entries) {
+      if (item.category === name) item.category = '';
+    }
+    if (editing && editing.category === name) editing.category = '';
+    categoryError = '';
+    render();
+  } catch (err) {
+    categoryError = errorMessage(err);
+    render();
+  }
+}
+
+function passwordCategoryManagerPanel() {
+  const panel = el('div', { class: 'panel category-manager' });
+  const statusLine = el('div', { class: 'status' });
+  if (categoryError) setStatus(statusLine, categoryError, 'error');
+  const newInput = el('input', {
+    type: 'text',
+    value: newCategoryName,
+    placeholder: 'New category name',
+    'aria-label': 'New password category name',
+    maxLength: 60,
+    oninput: (event) => {
+      newCategoryName = event.target.value;
+    },
+    onkeydown: (event) => {
+      if (event.key === 'Enter') addPasswordCategoryFromForm();
+    },
+  });
+  panel.append(
+    el('h2', { text: 'Password categories' }),
+    el('p', { class: 'muted small', text: 'Add categories here. Then use the Category list on a password or in the password editor. If you delete a category, its passwords become Uncategorized. These categories are separate from the guide categories.' }),
+    statusLine,
+    el('div', { class: 'row' }, newInput,
+      el('button', { class: 'btn small primary', type: 'button', text: 'Add category', disabled: busy, onclick: () => addPasswordCategoryFromForm() })),
+    el('div', { class: 'category-list' })
+  );
+  const listBox = panel.querySelector('.category-list');
+  if (categoriesList.length === 0) {
+    listBox.append(el('p', { class: 'muted small', text: 'No categories yet.' }));
+    return panel;
+  }
+  for (const name of categoriesList) {
+    const isEditing = editingCategory && editingCategory.from === name;
+    if (isEditing) {
+      const input = el('input', {
+        type: 'text',
+        value: editingCategory.value,
+        'aria-label': `New name for ${name}`,
+        maxLength: 60,
+        oninput: (event) => {
+          editingCategory.value = event.target.value;
+        },
+        onkeydown: (event) => {
+          if (event.key === 'Enter') savePasswordCategoryRename();
+          if (event.key === 'Escape') {
+            editingCategory = null;
+            render();
+          }
+        },
+      });
+      listBox.append(
+        el('div', { class: 'category-row' },
+          input,
+          el('button', { class: 'btn small primary', type: 'button', text: 'Save', disabled: busy, onclick: () => savePasswordCategoryRename() }),
+          el('button', { class: 'btn small', type: 'button', text: 'Cancel', disabled: busy, onclick: () => { editingCategory = null; categoryError = ''; render(); } })
+        )
+      );
+      input.focus();
+    } else {
+      listBox.append(
+        el('div', { class: 'category-row' },
+          el('span', { class: 'grow-item', text: name }),
+          el('button', { class: 'btn small', type: 'button', text: 'Rename', disabled: busy, onclick: () => { editingCategory = { from: name, value: name }; categoryError = ''; render(); } }),
+          el('button', { class: 'btn small danger', type: 'button', text: 'Delete', disabled: busy, onclick: () => deletePasswordCategoryByName(name) })
+        )
+      );
+    }
+  }
+  return panel;
+}
 
 function buildEditor() {
   const isNew = editing.isNew === true;
@@ -439,6 +658,17 @@ function buildEditor() {
       el('div', { class: 'field' }, el('label', { text: 'Username or email (optional)' }), usernameInput)
     ),
     el('div', { class: 'field' }, el('label', { text: 'Password' }), el('div', { class: 'row password-row' }, passwordInput, toggleBtn, genBtn)),
+    el(
+      'div',
+      { class: 'field' },
+      el('label', { text: 'Category' }),
+      passwordCategorySelect(editing.category || '', {
+        ariaLabel: 'Password category',
+        onChange: (value) => {
+          editing.category = value;
+        },
+      })
+    ),
     el('div', { class: 'field' }, el('label', { text: 'Notes (optional)' }), notesArea),
     el('div', { class: 'row' }, saveBtn, cancelBtn)
   );
@@ -448,15 +678,18 @@ function renderEntryList(box) {
   clear(box);
   const text = query.trim();
   const needle = text.toLowerCase();
-  const shown = entries.filter(
-    (item) => !needle || [item.title, item.username, item.url].some((value) => String(value || '').toLowerCase().includes(needle))
-  );
+  const shown = entries.filter((item) => {
+    if (needle && ![item.title, item.username, item.url].some((value) => String(value || '').toLowerCase().includes(needle))) return false;
+    if (categoryFilter === null) return true;
+    if (categoryFilter === '') return !item.category;
+    return item.category === categoryFilter;
+  });
   if (entries.length === 0) {
     box.append(el('p', { class: 'muted', text: 'No passwords saved yet. Press "New password" to add the first one.' }));
     return;
   }
   if (shown.length === 0) {
-    box.append(el('p', { class: 'muted', text: `No entries match "${text}".` }));
+    box.append(el('p', { class: 'muted', text: text ? `No entries match "${text}".` : 'No passwords in this category.' }));
     return;
   }
   for (const item of shown) {
@@ -467,6 +700,10 @@ function renderEntryList(box) {
     actions.push(el('button', { class: 'btn small', type: 'button', text: 'Copy password', onclick: () => onCopy(item, 'password') }));
     actions.push(el('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: () => onEdit(item.id) }));
     actions.push(el('button', { class: 'btn small danger', type: 'button', text: 'Delete', onclick: () => onDelete(item) }));
+    const rowCategorySelect = passwordCategorySelect(item.category || '', {
+      ariaLabel: `Category for ${item.title}`,
+      onChange: (value, select) => changeEntryCategory(item, value, select),
+    });
 
     box.append(
       el(
@@ -480,6 +717,7 @@ function renderEntryList(box) {
         ),
         item.username ? el('div', { class: 'muted small', text: item.username }) : null,
         item.url ? el('div', { class: 'mono-path small', text: item.url }) : null,
+        el('div', { class: 'row password-category-row' }, el('span', { class: 'muted small', text: 'Category' }), rowCategorySelect),
         el('div', { class: 'row entry-actions' }, ...actions)
       )
     );
@@ -561,16 +799,53 @@ function buildList() {
       renderEntryList(listBox);
     },
   });
+  const manageBtn = el('button', {
+    class: 'btn',
+    type: 'button',
+    text: categoriesOpen ? 'Hide categories' : 'Manage categories',
+    disabled: busy,
+    onclick: () => {
+      categoriesOpen = !categoriesOpen;
+      editingCategory = null;
+      categoryError = '';
+      render();
+    },
+  });
   const newBtn = el('button', { class: 'btn primary', type: 'button', text: '＋ New password', disabled: busy, onclick: () => onNew() });
   const listBox = el('div', { class: 'entry-list' });
   renderEntryList(listBox);
-  return el(
+  const panel = el(
     'div',
     { class: 'panel' },
     el('h2', { text: 'Saved passwords' }),
-    el('div', { class: 'row' }, el('div', { class: 'grow-item' }, searchInput), newBtn),
-    listBox
+    el('div', { class: 'row' }, el('div', { class: 'grow-item' }, searchInput), manageBtn, newBtn)
   );
+  if (categoriesOpen) panel.append(passwordCategoryManagerPanel());
+  if (entries.length > 0) {
+    const shownCount = entries.filter((item) => {
+      if (categoryFilter === null) return true;
+      if (categoryFilter === '') return !item.category;
+      return item.category === categoryFilter;
+    }).length;
+    panel.append(
+      el(
+        'div',
+        { class: 'row password-category-filter' },
+        el('label', { text: 'Category' }),
+        passwordCategorySelect(categoryFilter, {
+          allOption: true,
+          ariaLabel: 'Filter passwords by category',
+          onChange: (value) => {
+            categoryFilter = value;
+            render();
+          },
+        }),
+        el('span', { class: 'muted small', text: `${shownCount} ${shownCount === 1 ? 'password' : 'passwords'}` })
+      )
+    );
+  }
+  panel.append(listBox);
+  return panel;
 }
 
 function renderSetup(scroll) {
@@ -752,6 +1027,8 @@ function mount(root) {
       if (!now.unlocked && status && status.unlocked) {
         status = now;
         entries = [];
+        categoriesList = [];
+        resetCategoryState();
         editing = null;
         showPassword = false;
         query = '';
@@ -770,6 +1047,7 @@ function mount(root) {
     showPassword = false;
     changingMaster = false;
     query = '';
+    resetCategoryState();
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
