@@ -1,7 +1,7 @@
 {
   "name": "automata",
   "productName": "Automata",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Portable personal AI assistant for Windows. Runs from a folder on a USB drive.",
   "main": "src/main/main.js",
   "author": "Swedish Institute",
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
+    "test:browser": "node --test test/browser/*.test.js",
     "dist:win": "electron-builder --win --x64 --publish never"
   },
   "dependencies": {
@@ -23,7 +24,8 @@
   },
   "devDependencies": {
     "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "playwright": "^1.66.1"
   },
   "build": {
     "appId": "se.svenskainstitutet.automata",
