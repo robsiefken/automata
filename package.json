@@ -1,7 +1,7 @@
 {
   "name": "automata",
   "productName": "Automata",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Portable personal AI assistant for Windows. Runs from a folder on a USB drive.",
   "main": "src/main/main.js",
   "author": "Swedish Institute",
