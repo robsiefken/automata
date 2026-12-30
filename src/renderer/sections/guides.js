@@ -3,6 +3,7 @@
 // the guide as HTML, Markdown, PDF or Word.
 
 import { el, clear, sectionHead, setStatus, errorMessage } from '../ui.js';
+import { createCategoryManager } from '../categories.js';
 import { blobToBase64, formatClock } from '../voice.js';
 import { createNarrator } from '../speech.js';
 import { buildNarrationSegments, estimateSpeechSeconds, SEGMENT_PAUSE_MS } from '../narration.js';
@@ -28,12 +29,22 @@ let recording = null; // { id, sourceName, startedAt, framesKept, limitReached, 
 let guidesList = null;
 let listError = '';
 let renaming = null; // { id, value }
-let categoriesList = [];
-let categoryFilter = null; // null = all guides, '' = Uncategorized, or a category name
-let categoriesOpen = false;
-let categoryError = '';
-let newCategoryName = '';
-let editingCategory = null; // { from, value }
+// Guide categories are separate from the password categories.
+const categories = createCategoryManager({
+  getApi: () => window.desk.guides,
+  heading: 'Categories',
+  description: 'Add categories here. Then use the Category list on a guide or in the guide editor. If you delete a category, its guides become Uncategorized.',
+  newInputLabel: 'New category name',
+  capitalPlural: 'Guides',
+  render: renderGuides,
+  refresh: loadList,
+  onRename: (from, to) => {
+    if (guide && guide.category === from) guide.category = to;
+  },
+  onDelete: (name) => {
+    if (guide && guide.category === name) guide.category = '';
+  },
+});
 
 let sources = null;
 let sourcesError = '';
@@ -424,12 +435,12 @@ function ensureUiTimer() {
 
 async function loadList() {
   try {
-    const [list, categories] = await Promise.all([
+    const [list, categoryNames] = await Promise.all([
       window.desk.guides.list(),
       window.desk.guides.listCategories(),
     ]);
     guidesList = list;
-    categoriesList = categories;
+    categories.list = categoryNames;
     listError = '';
   } catch (err) {
     listError = errorMessage(err);
@@ -439,189 +450,25 @@ async function loadList() {
 
 async function loadCategories() {
   try {
-    categoriesList = await window.desk.guides.listCategories();
+    categories.list = await window.desk.guides.listCategories();
   } catch {
     // Keep the categories already shown.
   }
 }
 
-function categorySelect(value, { allOption = false, ariaLabel = 'Category', onChange } = {}) {
-  const select = el('select', { 'aria-label': ariaLabel });
-  const current = value === null ? null : String(value || '');
-  const seen = new Set(['']);
-  if (allOption) {
-    select.append(el('option', { value: 'all', text: 'All categories' }));
-    select.append(el('option', { value: 'none', text: 'Uncategorized' }));
-  } else {
-    select.append(el('option', { value: '', text: 'Uncategorized' }));
-  }
-  for (const name of categoriesList) {
-    if (seen.has(name)) continue;
-    seen.add(name);
-    select.append(el('option', { value: allOption ? `cat:${name}` : name, text: name }));
-  }
-  // Keep a guide's old category visible if its name is not in the list.
-  if (current && !seen.has(current)) {
-    select.append(el('option', { value: allOption ? `cat:${current}` : current, text: current }));
-  }
-  if (allOption) {
-    select.value = current === null ? 'all' : current === '' ? 'none' : `cat:${current}`;
-  } else {
-    select.value = current;
-  }
-  if (onChange) {
-    select.addEventListener('change', () => {
-      const raw = select.value;
-      const decoded = allOption ? (raw === 'all' ? null : raw === 'none' ? '' : raw.slice(4)) : raw;
-      onChange(decoded, select);
-    });
-  }
-  return select;
-}
-
-async function changeGuideCategory(id, value, select, status) {
-  const item = guidesList && guidesList.find((entry) => entry.id === id);
-  const previous = item ? item.category || '' : '';
-  try {
-    const saved = await window.desk.guides.setCategory({ id, category: value });
-    if (item) item.category = saved.category || '';
-    if (guide && guide.id === id) guide.category = saved.category || '';
-    if (categoryFilter !== null && categoryFilter !== (item ? item.category : '')) {
-      renderGuides();
-      return;
-    }
-    setStatus(status, (item && item.category) ? `Category set to ${item.category}.` : 'Category cleared.', 'ok');
-  } catch (err) {
-    if (select) select.value = previous;
-    setStatus(status, errorMessage(err), 'error');
-  }
-}
-
-async function addCategoryFromForm() {
-  const name = newCategoryName.trim();
-  if (!name) {
-    categoryError = 'Write a name for the new category first.';
-    renderGuides();
-    return;
-  }
-  try {
-    categoriesList = await window.desk.guides.addCategory({ name });
-    newCategoryName = '';
-    categoryError = '';
-    categoriesOpen = true;
-    renderGuides();
-  } catch (err) {
-    categoryError = errorMessage(err);
-    renderGuides();
-  }
-}
-
-async function saveCategoryRename() {
-  if (!editingCategory) return;
-  const from = editingCategory.from;
-  const to = editingCategory.value;
-  if (!to.trim()) {
-    categoryError = 'Write a name for the category first.';
-    renderGuides();
-    return;
-  }
-  try {
-    categoriesList = await window.desk.guides.renameCategory({ from, to });
-    const cleanTo = to.trim().replace(/\s+/g, ' ').slice(0, 60);
-    const newName = categoriesList.find((name) => name.toLowerCase() === cleanTo.toLowerCase()) || cleanTo;
-    if (categoryFilter === from) categoryFilter = newName;
-    if (guide && guide.category === from) guide.category = newName;
-    editingCategory = null;
-    categoryError = '';
-    loadList();
-  } catch (err) {
-    categoryError = errorMessage(err);
-    renderGuides();
-  }
-}
-
-async function deleteCategoryByName(name) {
-  if (!window.confirm(`Delete the category "${name}"? Guides in it become Uncategorized.`)) return;
-  try {
-    categoriesList = await window.desk.guides.deleteCategory(name);
-    if (categoryFilter === name) categoryFilter = null;
-    if (guide && guide.category === name) guide.category = '';
-    categoryError = '';
-    loadList();
-  } catch (err) {
-    categoryError = errorMessage(err);
-    renderGuides();
-  }
-}
-
-function categoryManagerPanel() {
-  const panel = el('div', { class: 'panel category-manager' });
-  const status = el('div', { class: 'status' });
-  if (categoryError) setStatus(status, categoryError, 'error');
-  const newInput = el('input', {
-    type: 'text',
-    value: newCategoryName,
-    placeholder: 'New category name',
-    'aria-label': 'New category name',
-    maxLength: 60,
-    oninput: (event) => {
-      newCategoryName = event.target.value;
+function changeGuideCategory(item, value, select, status) {
+  return categories.changeItemCategory({
+    id: item.id,
+    previous: item.category || '',
+    value,
+    select,
+    onSaved: (category) => {
+      item.category = category;
+      if (guide && guide.id === item.id) guide.category = category;
     },
-    onkeydown: (event) => {
-      if (event.key === 'Enter') addCategoryFromForm();
-    },
+    notify: (message) => setStatus(status, message, 'ok'),
+    onError: (err) => setStatus(status, errorMessage(err), 'error'),
   });
-  panel.append(
-    el('h2', { text: 'Categories' }),
-    el('p', { class: 'muted small', text: 'Add categories here. Then use the Category list on a guide or in the guide editor. If you delete a category, its guides become Uncategorized.' }),
-    status,
-    el('div', { class: 'row' }, newInput,
-      el('button', { class: 'btn small primary', type: 'button', text: 'Add category', onclick: () => addCategoryFromForm() })),
-    el('div', { class: 'category-list' })
-  );
-  const listBox = panel.querySelector('.category-list');
-  if (categoriesList.length === 0) {
-    listBox.append(el('p', { class: 'muted small', text: 'No categories yet.' }));
-    return panel;
-  }
-  for (const name of categoriesList) {
-    const isEditing = editingCategory && editingCategory.from === name;
-    if (isEditing) {
-      const input = el('input', {
-        type: 'text',
-        value: editingCategory.value,
-        'aria-label': `New name for ${name}`,
-        maxLength: 60,
-        oninput: (event) => {
-          editingCategory.value = event.target.value;
-        },
-        onkeydown: (event) => {
-          if (event.key === 'Enter') saveCategoryRename();
-          if (event.key === 'Escape') {
-            editingCategory = null;
-            renderGuides();
-          }
-        },
-      });
-      listBox.append(
-        el('div', { class: 'category-row' },
-          input,
-          el('button', { class: 'btn small primary', type: 'button', text: 'Save', onclick: () => saveCategoryRename() }),
-          el('button', { class: 'btn small', type: 'button', text: 'Cancel', onclick: () => { editingCategory = null; categoryError = ''; renderGuides(); } })
-        )
-      );
-      input.focus();
-    } else {
-      listBox.append(
-        el('div', { class: 'category-row' },
-          el('span', { class: 'grow-item', text: name }),
-          el('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: () => { editingCategory = { from: name, value: name }; categoryError = ''; renderGuides(); } }),
-          el('button', { class: 'btn small danger', type: 'button', text: 'Delete', onclick: () => deleteCategoryByName(name) })
-        )
-      );
-    }
-  }
-  return panel;
 }
 
 async function loadSources(force = false) {
@@ -816,13 +663,8 @@ function renderList(root, bar) {
   const manageBtn = el('button', {
     class: 'btn',
     type: 'button',
-    text: categoriesOpen ? 'Hide categories' : 'Manage categories',
-    onclick: () => {
-      categoriesOpen = !categoriesOpen;
-      categoryError = '';
-      editingCategory = null;
-      renderGuides();
-    },
+    text: categories.open ? 'Hide categories' : 'Manage categories',
+    onclick: () => categories.toggle(),
   });
   const scroll = el('div', { class: 'scroll stack' });
 
@@ -849,7 +691,7 @@ function renderList(root, bar) {
   }
 
   if (listError) setStatus(status, listError, 'error');
-  if (categoriesOpen) scroll.append(categoryManagerPanel());
+  if (categories.open) scroll.append(categories.managerPanel());
 
   if (guidesList === null) {
     scroll.append(el('p', { class: 'muted', text: 'Loading guides...' }));
@@ -872,11 +714,11 @@ function renderList(root, bar) {
       'div',
       { class: 'panel row guide-filter' },
       el('label', { text: 'Category' }),
-      categorySelect(categoryFilter, {
+      categories.select(categories.filter, {
         allOption: true,
         ariaLabel: 'Filter guides by category',
         onChange: (value) => {
-          categoryFilter = value;
+          categories.filter = value;
           renderGuides();
         },
       }),
@@ -885,9 +727,9 @@ function renderList(root, bar) {
   );
 
   const visibleGuides = guidesList.filter((item) => {
-    if (categoryFilter === null) return true;
-    if (categoryFilter === '') return !item.category;
-    return item.category === categoryFilter;
+    if (categories.filter === null) return true;
+    if (categories.filter === '') return !item.category;
+    return item.category === categories.filter;
   });
   if (visibleGuides.length === 0) {
     scroll.append(
@@ -931,9 +773,9 @@ function renderList(root, bar) {
 
     const metaText = `${item.stepCount} ${item.stepCount === 1 ? 'step' : 'steps'} · ${item.frameCount} frames · ${formatDate(item.updatedAt)}`;
     const badge = item.stepCount === 0 ? el('span', { class: 'badge warn', text: item.frameCount > 0 ? 'Needs steps' : 'Draft' }) : null;
-    const rowCategorySelect = categorySelect(item.category || '', {
+    const rowCategorySelect = categories.select(item.category || '', {
       ariaLabel: `Category for ${item.title}`,
-      onChange: (value, select) => changeGuideCategory(item.id, value, select, status),
+      onChange: (value, select) => changeGuideCategory(item, value, select, status),
     });
 
     const formatSelect = el('select', { class: 'export-select', 'aria-label': 'Export format' });
@@ -1605,7 +1447,7 @@ function renderEditor(root, bar) {
         el(
           'div',
           { class: 'row' },
-          categorySelect(guide.category || '', {
+          categories.select(guide.category || '', {
             ariaLabel: 'Guide category',
             onChange: (value) => {
               guide.category = value;
@@ -1623,7 +1465,7 @@ function renderEditor(root, bar) {
                 return;
               }
               view = { name: 'list' };
-              categoriesOpen = true;
+              categories.open = true;
               renderGuides();
               loadList();
             },
