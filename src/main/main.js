@@ -8,7 +8,10 @@ const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { getAppDirs } = require('./paths');
 const { registerIpc } = require('./ipc');
-const { build } = require('../../package.json');
+
+// electron-builder removes the "build" block from the packaged package.json.
+// Keep the Windows app ID here; it must match build.appId in package.json.
+const APP_ID = 'se.svenskainstitutet.automata';
 
 const devRoot = path.resolve(__dirname, '..', '..');
 
@@ -22,7 +25,7 @@ const dirs = getAppDirs({
 
 // Keep all Chromium data (cache, local storage, logs) inside the portable data folder,
 // never in %APPDATA%.
-if (process.platform === 'win32') app.setAppUserModelId(build.appId);
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 app.setPath('userData', dirs.profileDir);
 app.setPath('sessionData', dirs.profileDir);
 app.setPath('logs', path.join(dirs.profileDir, 'logs'));
