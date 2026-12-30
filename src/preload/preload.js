@@ -116,5 +116,7 @@ contextBridge.exposeInMainWorld('desk', {
   app: {
     openOutputFolder: () => invoke('app:openOutputFolder'),
     openExternal: (url) => invoke('app:openExternal', url),
+    updateCheck: () => invoke('app:updateCheck'),
+    updateInstall: () => invoke('app:updateInstall'),
   },
 });

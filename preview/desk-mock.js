@@ -73,7 +73,7 @@
   }
 
   function info() {
-    return { settings: JSON.parse(JSON.stringify(settings)), dirs: dirs() };
+    return { appVersion: '1.6.5', settings: JSON.parse(JSON.stringify(settings)), dirs: dirs() };
   }
 
   function plainError(message) {
@@ -766,6 +766,21 @@
     app: {
       openOutputFolder: async () => ({ path: OUTPUT_DIR }),
       openExternal: async (url) => ({ url }),
+      updateCheck: async () => ({
+        currentVersion: '1.6.5',
+        latestVersion: '1.6.5',
+        available: false,
+        tag: 'v1.6.5',
+        releaseUrl: 'https://github.com/robsiefken/automata/releases/tag/v1.6.5',
+        notes: '',
+        publishedAt: '',
+        asset: null,
+        supported: false,
+        reason: 'Updates are available only in the built Automata app.',
+      }),
+      updateInstall: async () => {
+        throw plainError('The preview cannot install updates. Use the Windows app.');
+      },
     },
   };
 

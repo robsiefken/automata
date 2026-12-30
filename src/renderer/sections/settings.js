@@ -68,6 +68,15 @@ function mount(root) {
   const browseBtn = el('button', { class: 'btn', type: 'button', text: 'Browse...' });
   const openOutputBtn = el('button', { class: 'btn small', type: 'button', text: 'Open output folder' });
 
+  // Updates
+  const updateCheckBtn = el('button', { class: 'btn', type: 'button', text: 'Check for updates' });
+  const updateInstallBtn = el('button', { class: 'btn primary hidden', type: 'button', text: 'Install update' });
+  const updateStatus = el('div', { class: 'status' });
+  const updateVersion = el('p', { class: 'muted small' });
+  const updateNotes = el('p', { class: 'muted small' });
+  let updateInfo = null;
+  let updateBusy = false;
+
   const storageNote = el('p', { class: 'mono-path' });
   let savedVoice = { micDeviceId: '', narrationVoice: '' };
 
@@ -196,6 +205,7 @@ function mount(root) {
   function refreshInfo() {
     if (!info) return;
     storageNote.textContent = `Settings and API keys are saved only in: ${info.dirs.settingsFile}`;
+    updateVersion.textContent = info.appVersion ? `Installed version: ${info.appVersion}` : '';
   }
 
   function setBusy(value) {
@@ -262,6 +272,69 @@ function mount(root) {
     }
   }
 
+  function setUpdateBusy() {
+    const canInstall = Boolean(updateInfo && updateInfo.available && updateInfo.supported);
+    updateCheckBtn.disabled = updateBusy;
+    updateInstallBtn.disabled = updateBusy || !canInstall;
+    updateInstallBtn.classList.toggle('hidden', !canInstall);
+  }
+
+  async function onCheckUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    updateInfo = null;
+    updateNotes.textContent = '';
+    updateInstallBtn.textContent = 'Install update';
+    setUpdateBusy();
+    setStatus(updateStatus, 'Checking GitHub for the newest version...', 'info');
+    try {
+      const res = await window.desk.app.updateCheck();
+      updateInfo = res;
+      if (res.available) {
+        if (res.supported) {
+          setStatus(updateStatus, `Version ${res.latestVersion} is available. You have ${res.currentVersion}.`, 'info');
+        } else {
+          setStatus(updateStatus, `Version ${res.latestVersion} is available. ${res.reason}`, 'warn');
+        }
+        const notes = String(res.notes || '').trim();
+        if (notes) updateNotes.textContent = `What is new in ${res.latestVersion}: ${notes.slice(0, 600)}`;
+      } else {
+        setStatus(updateStatus, `You have the newest version (${res.currentVersion}).`, 'ok');
+      }
+    } catch (err) {
+      updateInfo = null;
+      setStatus(updateStatus, errorMessage(err), 'error');
+    } finally {
+      updateBusy = false;
+      setUpdateBusy();
+    }
+  }
+
+  async function onInstallUpdate() {
+    if (updateBusy || !updateInfo || !updateInfo.available || !updateInfo.supported) return;
+    const yes = window.confirm(
+      `Download and install Automata ${updateInfo.latestVersion}?\n\nAutomata closes, installs the update, and opens again. Your AutomataData folder stays the same.`
+    );
+    if (!yes) return;
+    updateBusy = true;
+    updateInstallBtn.textContent = `Downloading ${updateInfo.latestVersion}...`;
+    setUpdateBusy();
+    setStatus(updateStatus, `Downloading version ${updateInfo.latestVersion} from GitHub... This can take a minute.`, 'info');
+    try {
+      const res = await window.desk.app.updateInstall();
+      setStatus(
+        updateStatus,
+        `Update ${res.latestVersion} is ready. Automata closes and opens the new version. If it needs data changes, your data is backed up and migrated when it starts.`,
+        'ok'
+      );
+    } catch (err) {
+      updateBusy = false;
+      updateInstallBtn.textContent = 'Install update';
+      setUpdateBusy();
+      setStatus(updateStatus, errorMessage(err), 'error');
+    }
+  }
+
   async function refreshMicrophones() {
     const devices = await listMicrophones();
     fillMicrophones(devices, micSelect.value || savedVoice.micDeviceId);
@@ -283,6 +356,8 @@ function mount(root) {
   browseBtn.addEventListener('click', onBrowse);
   openOutputBtn.addEventListener('click', onOpenOutput);
   openRecordingsBtn.addEventListener('click', onOpenRecordings);
+  updateCheckBtn.addEventListener('click', onCheckUpdate);
+  updateInstallBtn.addEventListener('click', onInstallUpdate);
   micRefreshBtn.addEventListener('click', refreshMicrophones);
   voiceRefreshBtn.addEventListener('click', refreshVoices);
   rateInput.addEventListener('input', () => {
@@ -403,6 +478,23 @@ function mount(root) {
         el('p', {
           class: 'muted small',
           text: 'Guides keep a screenshot only when the screen changes. A smaller width makes smaller files and exports. Max frames is the limit for one guide (5 to 300, default 60). When the limit is reached, the recording stops and the guide is built from the frames kept so far.',
+        })
+      ),
+      el(
+        'div',
+        { class: 'panel' },
+        el('h2', { text: 'Updates' }),
+        el('p', {
+          class: 'muted small',
+          text: 'Check GitHub for a newer version of Automata. The update downloads from the public repository for this app, replaces the app file, and opens the new version. Your AutomataData folder stays next to the app.',
+        }),
+        updateVersion,
+        el('div', { class: 'row' }, updateCheckBtn, updateInstallBtn),
+        updateStatus,
+        updateNotes,
+        el('p', {
+          class: 'muted small',
+          text: 'Automatic install works in the built Windows app. If a new version changes the data format, Automata saves a backup in AutomataData\\backups and migrates the data when it starts.',
         })
       ),
       el(

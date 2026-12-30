@@ -2,12 +2,13 @@
 
 // Automata main process: portable data folder, one window, no telemetry.
 
-const { app, BrowserWindow, Menu, session, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, session, ipcMain, dialog } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { getAppDirs } = require('./paths');
 const { registerIpc } = require('./ipc');
+const { migrateData } = require('./migrations');
 
 // electron-builder removes the "build" block from the packaged package.json.
 // Keep the Windows app ID here; it must match build.appId in package.json.
@@ -82,7 +83,26 @@ function createWindow() {
   return win;
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // Bring the portable data folder to the data version this app expects.
+  // Only a newer data folder stops the app. A read-only or unavailable folder
+  // gives a warning, and the app still opens.
+  let startupWarning = '';
+  try {
+    const result = await migrateData({ dataDir: dirs.dataDir });
+    if (result.warnings.length > 0) startupWarning = result.warnings.join('\n\n');
+  } catch (err) {
+    if (err && err.code === 'data_newer') {
+      dialog.showErrorBox(
+        'Automata could not open your data',
+        err.message || 'The AutomataData folder uses a newer data version than this app.'
+      );
+      app.quit();
+      return;
+    }
+    startupWarning = `Automata could not prepare your data folder ${dirs.dataDir}. The folder may be read-only or the drive may not be ready. (${(err && err.message) || 'Unknown error'})`;
+  }
+
   Menu.setApplicationMenu(null);
 
   // The renderer needs no browser permissions except the microphone, and no network access.
@@ -107,7 +127,17 @@ app.whenReady().then(() => {
   }
 
   registerIpc({ ipcMain, dirs });
-  createWindow();
+  const mainWindow = createWindow();
+  if (startupWarning) {
+    dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      title: 'Data folder warning',
+      message: 'Automata opened, but it could not prepare your data folder.',
+      detail: `${startupWarning}\n\nThe app still works. Check that the AutomataData folder is not read-only and that the drive has free space.`,
+      buttons: ['OK'],
+      noLink: true,
+    });
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

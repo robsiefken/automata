@@ -18,6 +18,7 @@ const office = require('./office');
 const { DRAFT_SYSTEM, buildDraftPrompt } = require('./office/prompt');
 const { TOOL_DECLARATIONS, createToolRunner } = require('./tools');
 const { createPasswordStore, generatePassword } = require('./passwords');
+const { createUpdater } = require('./updater');
 
 // Long documents are cut here before they go to the AI provider.
 const MAX_AI_CHARS = 300000;
@@ -62,6 +63,14 @@ function registerIpc({ ipcMain, dirs }) {
   // Password vault. The unlocked vault stays in memory in this process only.
   const passwordStore = createPasswordStore({ vaultFile: dirs.passwordVaultFile });
   let passwordCopyTimer = null;
+  const updater = createUpdater({
+    dirs,
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    env: process.env,
+    quit: () => app.quit(),
+  });
 
   async function getSettings() {
     if (!cachedSettings) cachedSettings = await loadSettings(dirs.settingsFile);
@@ -71,6 +80,7 @@ function registerIpc({ ipcMain, dirs }) {
   async function getInfo() {
     const settings = await getSettings();
     return {
+      appVersion: app.getVersion(),
       settings,
       dirs: {
         portableDir: dirs.portableDir,
@@ -678,6 +688,10 @@ function registerIpc({ ipcMain, dirs }) {
   });
 
   // ---- App ----
+
+  handle('app:updateCheck', async () => updater.check());
+
+  handle('app:updateInstall', async () => updater.install());
 
   handle('app:openExternal', async (_event, url) => {
     const target = String(url || '');
